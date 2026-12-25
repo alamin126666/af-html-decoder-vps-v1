@@ -2,7 +2,16 @@
 
 এই package-টা নতুন VPS-এর জন্য full ready করা। Railway/Render-এর ফাইল বাদ দেওয়া হয়েছে।
 ভেতরে আছে: bot-এর আসল code (`main.py`), RDX decoder (`RDX_DECODER_v7_1.js`),
-আর সহজ install/control script। ZIP package-এ আগের database (`database.pkl`) আছে,
+আর সহজ install/control script।
+
+## নতুন clean design
+
+- Emoji ছাড়া clean typography design, সব screen-এ একই style
+- রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
+- Welcome আর Force Join screen-এ সবসময় animation চলা GIF banner
+- Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
+- GIF banner গুলো repo-তে `assets/*.gif.b64` text file হিসেবে থাকে, bot চালু হলে নিজে `assets/*.gif` বানিয়ে নেয়। প্রথমবার পাঠানোর পর Telegram file ID database-এ save থাকে, তাই পরে banner সাথে সাথে আসে।
+- পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই, ওগুলো এখন ignore হয়। ZIP package-এ আগের database (`database.pkl`) আছে,
 কিন্তু public GitHub repo-তে user data-র সুরক্ষায় database রাখা হয়নি।
 
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
@@ -70,6 +79,23 @@ bash install.sh
 Clone করে চালালে bot নিজে নতুন খালি database বানিয়ে নেবে, আগের user/stats থাকবে না।
 আগের data চাইলে ZIP package-এর ভেতরের `database.pkl` ফাইলটা আলাদা করে
 সরাসরি VPS-এর bot folder-এ upload করে দাও, GitHub দিয়ে নয়।
+
+## Update করার নিয়ম (আগে থেকে install করা থাকলে)
+
+VPS terminal-এ bot folder-এ গিয়ে একটা একটা করে চালাও।
+তোমার `.env` আর `database.pkl` এতে বদলাবে না।
+
+```
+cd ~/af-html-decoder-vps-v1
+```
+
+```
+git pull
+```
+
+```
+bash restart.sh
+```
 
 ## Bot চালানো / বন্ধ করা
 

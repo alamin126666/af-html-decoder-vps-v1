@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-import asyncio, base64, json, os, re, pickle, logging, tempfile, shutil
+import asyncio, base64, hashlib, json, os, re, pickle, logging, tempfile, shutil, time
+from html import escape as _esc
 from datetime import datetime
 from threading import Thread
 from dotenv import load_dotenv
 load_dotenv()
 from flask import Flask
-from telegram import Update, InlineKeyboardButton as _TelegramInlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
-from telegram.constants import ParseMode
+from telegram.constants import ParseMode, ChatAction
 from telegram.error import RetryAfter, BadRequest
 from playwright.async_api import async_playwright
 
@@ -24,166 +25,110 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-# Telegram Bot API 9.4 button accents are presets, not arbitrary hex colors.
-# Premium custom emoji IDs are optional and are supplied by the bot owner.
+# Clean UI: no emoji, no premium emoji. Typography + thin rules + colored
+# Telegram button styles only (primary=blue, success=green, danger=red).
 _BUTTON_STYLES = {"primary", "success", "danger"}
-_EMOJI_ID_DEFAULTS = {
-    "BUTTON_EMOJI_DECODE": "6057408307029613998",
-    "BUTTON_EMOJI_DEVELOPER": "5418063924933173277",
-    "BUTTON_EMOJI_CHANNEL": "5413337163100083587",
-    "BUTTON_EMOJI_PRIVATE_CHANNEL": "5197288647275071607",
-    "BUTTON_EMOJI_JOINED": "6226699395098745883",
-    "BUTTON_EMOJI_CONTACT": "4956475826762679249",
-    "PREMIUM_EMOJI_LIGHTNING_ID": "6057408307029613998",
-    "PREMIUM_EMOJI_BRAND_ID": "5212936673423274058",
-    "PREMIUM_EMOJI_DEVELOPER_ID": "5418063924933173277",
-    "PREMIUM_EMOJI_RADAR_ID": "5413337163100083587",
-    "PREMIUM_EMOJI_LOCK_ID": "5197288647275071607",
-    "PREMIUM_EMOJI_CHECK_ID": "6226699395098745883",
-    "PREMIUM_EMOJI_UNLOCK_ID": "5291873529464122510",
-    "PREMIUM_EMOJI_SAMRAT_ID": "6233454545431697495",
-    "PREMIUM_EMOJI_BASE777_ID": "6115956897481758272",
-    "PREMIUM_EMOJI_TMS_DECODE_ID": "5354889508674360491",
-    "PREMIUM_EMOJI_TMS_SAVE_ID": "5278306981906493285",
-    "PREMIUM_EMOJI_SEARCH_ID": "5188311512791393083",
-    "PREMIUM_EMOJI_RDX_SEARCH_ID": "6332075107741075109",
-    "PREMIUM_EMOJI_KEY_ID": "5278573677900752088",
-    "PREMIUM_EMOJI_SAVE_ID": "5373342633798167891",
-    "PREMIUM_EMOJI_SERVER_ID": "4956324463525233747",
-    "PREMIUM_EMOJI_CAMERA_ID": "5260623291583831521",
-    "PREMIUM_EMOJI_IMAGE_ID": "6082610788575485716",
-    "PREMIUM_EMOJI_ATTACHMENT_ID": "5377844313575150051",
-    "PREMIUM_EMOJI_GEAR_ID": "5341715473882955310",
-    "PREMIUM_EMOJI_STATS_ID": "6226505614764285291",
-    "PREMIUM_EMOJI_USERS_ID": "5453957997418004470",
-    "PREMIUM_EMOJI_ALIEN_ID": "5370869711888194012",
-    "PREMIUM_EMOJI_FOLDER_ID": "5431736674147114227",
-    "PREMIUM_EMOJI_CLIPBOARD_ID": "5197269100878907942",
-    "PREMIUM_EMOJI_DIAMOND_ID": "5314382594068984646",
-    "PREMIUM_EMOJI_WARNING_ID": "6100210821525150079",
-    "PREMIUM_EMOJI_CHECKMARK_ID": "6226569455158172824",
-    "PREMIUM_EMOJI_CROSS_ID": "6294194896349699910",
-    "PREMIUM_EMOJI_ADD_ID": "4956507094124594921",
-    "PREMIUM_EMOJI_TARGET_ID": "5310278924616356636",
-    "PREMIUM_EMOJI_TAG_ID": "5240228673738527951",
-    "PREMIUM_EMOJI_CROWN_ID": "4958725487682650920",
-    "PREMIUM_EMOJI_BULB_ID": "6100202351849642503",
-    "PREMIUM_EMOJI_SPEECH_ID": "4956475826762679249",
-    "PREMIUM_EMOJI_COMPUTER_ID": "5193177581888755275",
-    "PREMIUM_EMOJI_PIN_ID": "6226705193304595830",
-    "PREMIUM_EMOJI_ANNOUNCEMENT_ID": "6068999367199561082",
-    "PREMIUM_EMOJI_BACK_ID": "6114123268568914133",
-    "PREMIUM_EMOJI_RED_CIRCLE_ID": "6069113458710811277",
-    "PREMIUM_EMOJI_BLUE_DIAMOND_ID": "5456145097844340698",
-    "PREMIUM_EMOJI_ORANGE_DIAMOND_ID": "5206676058509696004",
-    "PREMIUM_EMOJI_BLUE_SQUARE_ID": "6320953010755214903",
-    "PREMIUM_EMOJI_DOWN_TRIANGLE_ID": "5017305457165861770",
-    "PREMIUM_EMOJI_BLACK_HEART_ID": "6160962640005831966",
-    "PREMIUM_EMOJI_CABINET_ID": "5262529363710060188",
-    "PREMIUM_EMOJI_TRASH_ID": "4958534924278694938",
-    "PREMIUM_EMOJI_ROBOT_ID": "5372981976804366741",
-    "PREMIUM_EMOJI_TEST_TUBE_ID": "4956561910792192697",
-    "PREMIUM_EMOJI_ID_BADGE_ID": "5260561650213220533",
-    "PREMIUM_EMOJI_NO_ENTRY_ID": "5424857974784925603",
-    "PREMIUM_EMOJI_TOOLS_ID": "5863945989127148135",
-    "PREMIUM_EMOJI_SHIELD_ID": "4958900559139570572",
-    "PREMIUM_EMOJI_SATELLITE_ID": "5467403607286502523",
-    "PREMIUM_EMOJI_GREEN_CIRCLE_ID": "5267231042934154418",
-    "PREMIUM_EMOJI_NEW_ID": "6255963343748601579",
-}
-
-_PREMIUM_EMOJI_SETTINGS = {
-    "🧑‍💻": "PREMIUM_EMOJI_DEVELOPER_ID", "🧬": "PREMIUM_EMOJI_BRAND_ID",
-    "⚡": "PREMIUM_EMOJI_LIGHTNING_ID", "📡": "PREMIUM_EMOJI_RADAR_ID",
-    "🔐": "PREMIUM_EMOJI_LOCK_ID", "✅": "PREMIUM_EMOJI_CHECK_ID",
-    "🔓": "PREMIUM_EMOJI_UNLOCK_ID", "🔎": "PREMIUM_EMOJI_SEARCH_ID",
-    "🔍": "PREMIUM_EMOJI_RDX_SEARCH_ID", "🔑": "PREMIUM_EMOJI_KEY_ID",
-    "💾": "PREMIUM_EMOJI_SAVE_ID", "🖥️": "PREMIUM_EMOJI_SERVER_ID",
-    "📸": "PREMIUM_EMOJI_CAMERA_ID", "🖼️": "PREMIUM_EMOJI_IMAGE_ID",
-    "📎": "PREMIUM_EMOJI_ATTACHMENT_ID", "⚙️": "PREMIUM_EMOJI_GEAR_ID",
-    "📊": "PREMIUM_EMOJI_STATS_ID", "👥": "PREMIUM_EMOJI_USERS_ID",
-    "👾": "PREMIUM_EMOJI_ALIEN_ID", "🗂": "PREMIUM_EMOJI_FOLDER_ID",
-    "📋": "PREMIUM_EMOJI_CLIPBOARD_ID",
-    "♦": "PREMIUM_EMOJI_DIAMOND_ID", "⚠️": "PREMIUM_EMOJI_WARNING_ID",
-    "✔": "PREMIUM_EMOJI_CHECKMARK_ID", "❌": "PREMIUM_EMOJI_CROSS_ID",
-    "➕": "PREMIUM_EMOJI_ADD_ID", "🎯": "PREMIUM_EMOJI_TARGET_ID",
-    "🏷": "PREMIUM_EMOJI_TAG_ID", "👑": "PREMIUM_EMOJI_CROWN_ID",
-    "💡": "PREMIUM_EMOJI_BULB_ID", "💬": "PREMIUM_EMOJI_SPEECH_ID",
-    "💻": "PREMIUM_EMOJI_COMPUTER_ID", "📌": "PREMIUM_EMOJI_PIN_ID",
-    "📣": "PREMIUM_EMOJI_ANNOUNCEMENT_ID", "🔙": "PREMIUM_EMOJI_BACK_ID",
-    "🔴": "PREMIUM_EMOJI_RED_CIRCLE_ID", "🔷": "PREMIUM_EMOJI_BLUE_DIAMOND_ID",
-    "🔸": "PREMIUM_EMOJI_ORANGE_DIAMOND_ID", "🔹": "PREMIUM_EMOJI_BLUE_SQUARE_ID",
-    "🔻": "PREMIUM_EMOJI_DOWN_TRIANGLE_ID", "🖤": "PREMIUM_EMOJI_BLACK_HEART_ID",
-    "🗄": "PREMIUM_EMOJI_CABINET_ID", "🗑": "PREMIUM_EMOJI_TRASH_ID",
-    "🤖": "PREMIUM_EMOJI_ROBOT_ID", "🧪": "PREMIUM_EMOJI_TEST_TUBE_ID",
-    "🪪": "PREMIUM_EMOJI_ID_BADGE_ID", "🚷": "PREMIUM_EMOJI_NO_ENTRY_ID",
-    "🛠": "PREMIUM_EMOJI_TOOLS_ID", "🛡": "PREMIUM_EMOJI_SHIELD_ID",
-    "🛰": "PREMIUM_EMOJI_SATELLITE_ID", "🟢": "PREMIUM_EMOJI_GREEN_CIRCLE_ID",
-    "🆕": "PREMIUM_EMOJI_NEW_ID", "🧑‍💻": "PREMIUM_EMOJI_DEVELOPER_ID",
-}
+RULE = "─" * 20
 
 def _button_style(setting, fallback="primary"):
     value = os.environ.get(setting, fallback).strip().lower()
     return value if value in _BUTTON_STYLES else fallback
 
-def _button_emoji(setting):
-    value = os.environ.get(setting, "").strip()
-    if value.isdigit():
-        return value
-    return _EMOJI_ID_DEFAULTS.get(setting)
+def _title(text):
+    return f"{RULE}\n<b>{text}</b>\n{RULE}"
 
-def _menu_text(fallback_emoji, label, emoji_setting):
-    # The Telegram button icon replaces the Unicode fallback when configured.
-    return f"{label}" if _button_emoji(emoji_setting) else f"{fallback_emoji}  {label}"
+def _bar(pct):
+    pct = max(0, min(100, int(pct)))
+    filled = round(pct / 10)
+    return "▰" * filled + "▱" * (10 - filled)
 
-def _premium_emoji(fallback_emoji, setting):
-    emoji_id = _button_emoji(setting)
-    return f'<tg-emoji emoji-id="{emoji_id}">{fallback_emoji}</tg-emoji>' if emoji_id else fallback_emoji
-
-def _premiumize_html(text):
-    """Replace configured emoji in HTML message text, preserving existing tg-emoji tags."""
-    parts = re.split(r'(<tg-emoji\b[^>]*>.*?</tg-emoji>)', str(text), flags=re.I | re.S)
-    for index in range(0, len(parts), 2):
-        for emoji, setting in sorted(_PREMIUM_EMOJI_SETTINGS.items(), key=lambda item: len(item[0]), reverse=True):
-            emoji_id = _button_emoji(setting)
-            if emoji_id:
-                replacement = f'<tg-emoji emoji-id="{emoji_id}">{emoji}</tg-emoji>'
-                if emoji == "💻":
-                    parts[index] = re.sub(r'(?<!\u200d)💻', lambda _: replacement, parts[index])
-                else:
-                    parts[index] = parts[index].replace(emoji, replacement)
-    return "".join(parts)
-
-def InlineKeyboardButton(text, *args, **kwargs):
-    """Attach a configured Premium emoji as the icon of inline buttons that start with one."""
-    if "icon_custom_emoji_id" not in kwargs:
-        for emoji, setting in sorted(_PREMIUM_EMOJI_SETTINGS.items(), key=lambda item: len(item[0]), reverse=True):
-            if text.startswith(emoji) and (emoji_id := _button_emoji(setting)):
-                text = text[len(emoji):].lstrip()
-                kwargs["icon_custom_emoji_id"] = emoji_id
-                break
-    return _TelegramInlineKeyboardButton(text, *args, **kwargs)
+def _progress_text(engine, steps, cur, pct):
+    lines = [_title(engine), "", f"{_bar(pct)}  {int(pct)}%", ""]
+    for i, label in enumerate(steps):
+        mark = "✓" if i < cur else ("●" if i == cur else "○")
+        suffix = "..." if i == cur else ""
+        lines.append(f"{mark}  {label}{suffix}")
+    return "\n".join(lines)
 
 async def _reply_html(message, text, **kwargs):
-    return await message.reply_text(_premiumize_html(text), parse_mode=ParseMode.HTML, **kwargs)
+    return await message.reply_text(text, parse_mode=ParseMode.HTML, **kwargs)
 
 async def _reply_text(message, text, **kwargs):
-    updated = _premiumize_html(text)
-    if updated != text:
-        kwargs.setdefault("parse_mode", ParseMode.HTML)
-    return await message.reply_text(updated, **kwargs)
+    return await message.reply_text(text, **kwargs)
 
-def _menu_button(text, style_setting, emoji_setting, fallback_style="primary"):
-    return KeyboardButton(
-        text=text,
-        style=_button_style(style_setting, fallback_style),
-        icon_custom_emoji_id=_button_emoji(emoji_setting),
-    )
+def _menu_button(text, style):
+    return KeyboardButton(text=text, style=style)
+
+# ── Animated GIF banners (welcome + force-join) ──────────────────────────
+# GIFs ship as base64 text (assets/*.gif.b64) so they survive git/GitHub
+# text-only pushes; they are decoded to assets/*.gif on first use and the
+# Telegram file_id is cached in the db so later sends are instant.
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+_BANNERS = {
+    "welcome": "banner-welcome.gif",
+    "join": "banner-join.gif",
+}
+
+def _ensure_banner_assets():
+    try:
+        os.makedirs(ASSETS_DIR, exist_ok=True)
+        for fname in _BANNERS.values():
+            b64_path = os.path.join(ASSETS_DIR, fname + ".b64")
+            gif_path = os.path.join(ASSETS_DIR, fname)
+            if not os.path.exists(b64_path):
+                continue
+            with open(b64_path, "rb") as f:
+                data = base64.b64decode(f.read())
+            if os.path.exists(gif_path):
+                with open(gif_path, "rb") as f:
+                    if hashlib.sha256(f.read()).digest() == hashlib.sha256(data).digest():
+                        continue
+            with open(gif_path, "wb") as f:
+                f.write(data)
+    except Exception as e:
+        logger.warning(f"Banner asset setup failed: {e}")
+
+async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
+    """Send the animated GIF banner with caption; fall back to text only."""
+    _ensure_banner_assets()
+    cache = db.setdefault("banner_file_ids", {})
+    cached = cache.get(key)
+    gif_path = os.path.join(ASSETS_DIR, _BANNERS[key])
+    attempts = []
+    if cached:
+        attempts.append(cached)
+    if os.path.exists(gif_path):
+        attempts.append(gif_path)
+    for attempt in attempts:
+        try:
+            if attempt == gif_path:
+                with open(gif_path, "rb") as f:
+                    msg = await bot.send_animation(
+                        chat_id, animation=f, caption=caption,
+                        parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+            else:
+                msg = await bot.send_animation(
+                    chat_id, animation=attempt, caption=caption,
+                    parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+            anim = getattr(msg, "animation", None)
+            file_id = getattr(anim, "file_id", None)
+            if file_id and cache.get(key) != file_id:
+                cache[key] = file_id
+                save_db(db)
+            return msg
+        except Exception as e:
+            logger.warning(f"Banner send failed ({key}): {e}")
+            if attempt == cached:
+                cache.pop(key, None)
+                save_db(db)
+    return await bot.send_message(
+        chat_id, caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
 
 # ══════════════════════════════════════════════════════
 #   RATE-LIMIT-SAFE  editMessageText  WRAPPER
 # ══════════════════════════════════════════════════════
-async def safe_edit(msg, text, **kwargs):
+async def safe_edit(msg, text, wait_on_429=True, **kwargs):
     """Edit a message, honouring Telegram's 429 retry_after header.
 
     Telegram enforces ~1 editMessageText/second per chat.  When the bot
@@ -195,15 +140,13 @@ async def safe_edit(msg, text, **kwargs):
     This wrapper sleeps for the server-mandated delay (plus a 0.5 s
     safety margin) and tries up to 3 times before giving up quietly.
     """
-    updated = _premiumize_html(text)
-    if updated != text:
-        text = updated
-        kwargs.setdefault("parse_mode", ParseMode.HTML)
     for attempt in range(3):
         try:
             await msg.edit_text(text, **kwargs)
             return
         except RetryAfter as e:
+            if not wait_on_429:
+                return  # animation frame: skip it rather than stall
             wait = e.retry_after + 0.5
             logger.warning(f"Rate-limited (429) — sleeping {wait:.1f}s (attempt {attempt+1})")
             await asyncio.sleep(wait)
@@ -223,7 +166,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 # ══════════════════════════════════════════════════════
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
-            "settings": {"bot_active": True},
+            "settings": {"bot_active": True}, "banner_file_ids": {},
             "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0}}
 
 def load_db():
@@ -233,6 +176,7 @@ def load_db():
             for k, v in _default_db().items(): data.setdefault(k, v)
             for key, value in _default_db()["stats"].items():
                 data["stats"].setdefault(key, value)
+            data.setdefault("banner_file_ids", {})
             return data
         except Exception as e: logger.error(f"DB load error: {e}")
     return _default_db()
@@ -279,9 +223,9 @@ def get_node_path():
 def check_node_js():
     node = get_node_path()
     if node:
-        logger.info(f"✔  Node.js found → {node}")
+        logger.info(f"Node.js found -> {node}")
     else:
-        logger.warning("⚠  Node.js NOT found — RDX engine will fall back to browser render.")
+        logger.warning("Node.js NOT found - RDX engine will fall back to browser render.")
     return node
 
 # ══════════════════════════════════════════════════════
@@ -290,62 +234,69 @@ def check_node_js():
 def channels_inline_kb(missing):
     rows = []
     for ch in missing:
-        is_private = ch.get("type") == "private"
-        icon = "🔐" if is_private else "📡"
-        emoji_id = _button_emoji("BUTTON_EMOJI_PRIVATE_CHANNEL" if is_private else "BUTTON_EMOJI_CHANNEL")
         label = ch.get("name", "Channel")
-        if not emoji_id:
-            label = f"{icon}  {label}"
-        rows.append([InlineKeyboardButton(label, url=ch.get("link", ""), icon_custom_emoji_id=emoji_id)])
+        rows.append([InlineKeyboardButton(label, url=ch.get("link", ""), style="primary")])
     return InlineKeyboardMarkup(rows)
 
 def joined_reply_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button(_menu_text("✅", "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "BUTTON_EMOJI_JOINED"), "BUTTON_STYLE_JOINED", "BUTTON_EMOJI_JOINED", "success")]],
+        [[_menu_button("𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "success")]],
         resize_keyboard=True, one_time_keyboard=True
     )
 
 def main_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button(_menu_text("⚡", "𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "BUTTON_EMOJI_DECODE"), "BUTTON_STYLE_DECODE", "BUTTON_EMOJI_DECODE", "primary"),
-          _menu_button(_menu_text("🧑‍💻", "𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "BUTTON_EMOJI_DEVELOPER"), "BUTTON_STYLE_DEVELOPER", "BUTTON_EMOJI_DEVELOPER", "success")]],
+        [[_menu_button("𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "primary"),
+          _menu_button("𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "success")]],
         resize_keyboard=True,
     )
 
-# ══════════════════════════════════════════════════════
-#   WELCOME  — NEW DESIGN  (Auto-Detect Engines)
-# ══════════════════════════════════════════════════════
-async def send_welcome(bot, chat_id, first_name):
-    txt = (
-        "╔══════════════════════════════╗\n"
-        f"  {_premium_emoji('🧬', 'PREMIUM_EMOJI_BRAND_ID')}  <b>𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥  𝗕𝗢𝗧</b>\n"
-        "╚══════════════════════════════╝\n\n"
-        f"{_premium_emoji('👾', 'PREMIUM_EMOJI_ALIEN_ID')}  𝒲𝑒𝓁𝒸𝑜𝓂𝑒,  <b>{first_name}</b>!\n\n"
-        "𝙸 𝚌𝚊𝚗 𝚒𝚗𝚜𝚝𝚊𝚗𝚝𝚕𝚢 𝚍𝚎𝚌𝚛𝚢𝚙𝚝 𝚊𝚗𝚢\n"
-        "𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎 𝚢𝚘𝚞 𝚜𝚎𝚗𝚍.\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"〔 {_premium_emoji('⚙️', 'PREMIUM_EMOJI_GEAR_ID')}  <b>𝗗𝗲𝗰𝗿𝘆𝗽𝘁𝗶𝗼𝗻 𝗘𝗻𝗴𝗶𝗻𝗲𝘀</b> 〕\n\n"
-        f"◈  {_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')} <b>𝗽𝗵𝗽𝗸𝗼𝗯𝗼</b>   ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍\n"
-        "◈  🧬 <b>𝗛𝗕 𝗘𝗡𝗖 𝗩𝟭</b>  ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍\n"
-        "◈  🔐 <b>𝗦𝗔𝗠𝗥𝗔𝗧 𝗠𝗖</b>  ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍  🆕\n"
-        f"◈  {_premium_emoji('🧱', 'PREMIUM_EMOJI_BASE777_ID')} <b>𝗕𝗔𝗦𝗘 𝟳𝟳𝟳</b>  ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍  🆕\n"
-        f"◈  {_premium_emoji('🛡️', 'PREMIUM_EMOJI_TMS_DECODE_ID')} <b>𝗧𝗠𝗦 𝗖𝗬𝗕𝗘𝗥</b>  ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍  🆕\n"
-        "◈  🔓 <b>𝗥𝗗𝗫 𝘃𝟳.𝟭</b>  ╌  𝖺𝗎𝗍𝗈-𝖽𝖾𝗍𝖾𝖼𝗍\n"
-        f"◈  {_premium_emoji('🖥️', 'PREMIUM_EMOJI_SERVER_ID')} <b>𝗦𝗲𝗿𝘃𝗲𝗿</b>    ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍 𝚎𝚗𝚌\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "🔻  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝 ↓"
+def welcome_text(first_name):
+    return (
+        f"{_title('𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥')}\n\n"
+        f"Welcome, <b>{_esc(str(first_name or ''))}</b>\n\n"
+        "Send any encrypted <b>.html</b> file,\n"
+        "I will decode it instantly.\n\n"
+        "<b>𝗘𝗡𝗚𝗜𝗡𝗘𝗦</b>\n"
+        "01  phpkobo      ·  auto-detect\n"
+        "02  HB ENC V1    ·  auto-detect\n"
+        "03  SAMRAT MC    ·  auto-detect\n"
+        "04  BASE 777     ·  auto-detect\n"
+        "05  TMS CYBER    ·  auto-detect\n"
+        "06  RDX v7.1     ·  auto-detect\n"
+        "07  Server       ·  standard\n\n"
+        f"{RULE}\n"
+        "Use the menu below to start"
     )
-    await bot.send_message(chat_id, _premiumize_html(txt), parse_mode=ParseMode.HTML, reply_markup=main_kb())
+
+async def send_welcome(bot, chat_id, first_name):
+    await _send_banner(bot, chat_id, "welcome", welcome_text(first_name),
+                       reply_markup=main_kb())
+
+def join_text(missing, note=None):
+    n = len(missing)
+    head = note or "Join the channel(s) below to use this bot."
+    return (
+        f"{_title('𝗝𝗢𝗜𝗡  𝗢𝗨𝗥  𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦')}\n\n"
+        f"{head}\n\n"
+        f"Channels to join  ·  <b>{n}</b>\n\n"
+        "Tap a channel to join, then press\n"
+        "the button below to continue."
+    )
+
+async def send_force_join(bot, chat_id, missing, note=None):
+    await _send_banner(bot, chat_id, "join", join_text(missing, note),
+                       reply_markup=channels_inline_kb(missing))
+    await bot.send_message(chat_id, "After joining, press below to continue.",
+                           reply_markup=joined_reply_kb())
 
 def ban_text(uid):
     return (
-        "╔══════════════════════╗\n"
-        "  🚷  <b>𝗔𝗖𝗖𝗘𝗦𝗦  𝗗𝗘𝗡𝗜𝗘𝗗</b>\n"
-        "╚══════════════════════╝\n\n"
-        "𝚈𝚘𝚞 𝚑𝚊𝚟𝚎 𝚋𝚎𝚎𝚗 <b>𝗯𝗮𝗻𝗻𝗲𝗱</b> 𝚏𝚛𝚘𝚖 𝚝𝚑𝚒𝚜 𝚋𝚘𝚝.\n\n"
-        f"🪪  <b>𝗬𝗼𝘂𝗿 𝗜𝗗</b>  ╌  <code>{uid}</code>\n"
-        f"👑  <b>𝗢𝘄𝗻𝗲𝗿</b>   ╌  @{OWNER_USERNAME}\n\n"
-        "𝙲𝚘𝚗𝚝𝚊𝚌𝚝 𝚝𝚑𝚎 𝙾𝚠𝚗𝚎𝚛 𝚠𝚒𝚝𝚑 𝚢𝚘𝚞𝚛 𝙸𝙳."
+        f"{_title('𝗔𝗖𝗖𝗘𝗦𝗦  𝗗𝗘𝗡𝗜𝗘𝗗')}\n\n"
+        "You have been <b>banned</b> from this bot.\n\n"
+        f"Your ID  ·  <code>{uid}</code>\n"
+        f"Owner    ·  @{_esc(OWNER_USERNAME)}\n\n"
+        "Contact the Owner with your ID."
     )
 
 # ══════════════════════════════════════════════════════
@@ -758,15 +709,12 @@ def decode_tms_cyber(html: str) -> str:
     return decoded.strip() + "\n"
 
 
-_TMS_CYBER_ANIMATION = [
-    (_premium_emoji("🔓", "PREMIUM_EMOJI_TMS_DECODE_ID"), "Decoding TMS CYBER payload"),
-    (_premium_emoji("💾", "PREMIUM_EMOJI_TMS_SAVE_ID"), "Saving and sending decoded file"),
-]
-
+_TMS_STEPS = ["Decoding TMS CYBER payload", "Saving decoded file",
+              "Capturing screenshot", "Sending result"]
 
 def _tms_cyber_msg(step):
-    emoji, label = _TMS_CYBER_ANIMATION[step]
-    return f"{emoji}  <b>TMS CYBER</b>\n\n{emoji}  {label}..."
+    pct = [35, 70, 88, 100][min(step, 3)]
+    return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥", _TMS_STEPS, step, pct)
 
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
@@ -823,93 +771,93 @@ async def decode_rdx(in_path: str, out_path: str) -> str:
         return f.read()
 
 # ══════════════════════════════════════════════════════
-#   INIT ANIMATION  — New Braille Spinner
+#   ANIMATION  (full sequences, fast timing: ~0.35s/frame)
 # ══════════════════════════════════════════════════════
+FRAME = 0.35
+
+async def _anim_edit(msg, text):
+    await safe_edit(msg, text, wait_on_429=False, parse_mode=ParseMode.HTML)
+
 _INIT_FRAMES = [
-    "🔹  𝙸𝚗𝚒𝚝 𝙴𝚗𝚐𝚒𝚗𝚎𝚜  ▰▱▱",
-    "🔷  𝚅𝚎𝚛𝚒𝚏𝚢 𝙵𝚒𝚕𝚎  ▰▰▱",
-    "✅  𝗔𝗟𝗟  𝗦𝗬𝗦𝗧𝗘𝗠𝗦  𝗚𝗢!",
+    _progress_text("𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+                   ["Init engines", "Verify file support", "Ready"], 0, 25),
+    _progress_text("𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+                   ["Init engines", "Verify file support", "Ready"], 1, 65),
+    _progress_text("𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+                   ["Init engines", "Verify file support", "Ready"], 3, 100),
 ]
 
 async def _decode_start(update, context):
-    msg = await _reply_text(update.message, "⠿  𝙸𝚗𝚒𝚝𝚒𝚊𝚕𝚒𝚣𝚒𝚗𝚐...")
+    msg = await _reply_html(update.message, _progress_text(
+        "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+        ["Init engines", "Verify file support", "Ready"], 0, 10))
     for frame in _INIT_FRAMES:
-        await asyncio.sleep(1.1)
-        await safe_edit(msg, frame)
-    await asyncio.sleep(0.5)
+        await asyncio.sleep(FRAME)
+        await _anim_edit(msg, frame)
+    await asyncio.sleep(0.2)
     try: await msg.delete()
-    except: pass
+    except Exception: pass
 
     context.user_data["waiting_for_html"] = True
-    await _reply_html(update.message, 
-        "╔══════════════════════════╗\n"
-        f"  {_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  <b>𝗦𝗲𝗻𝗱 𝗬𝗼𝘂𝗿 𝗙𝗶𝗹𝗲</b>\n"
-        "╚══════════════════════════╝\n\n"
-        "𝚂𝚎𝚗𝚍 𝚢𝚘𝚞𝚛 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎 ↓\n\n"
-        "🔸  <b>𝗦𝘂𝗽𝗽𝗼𝗿𝘁𝗲𝗱:</b>  .html  ╌  .htm\n\n"
-        "〔 𝙰𝚞𝚝𝚘-𝙳𝚎𝚝𝚎𝚌𝚝𝚜:  𝗽𝗵𝗽𝗸𝗼𝗯𝗼  ·  𝗦𝗔𝗠𝗥𝗔𝗧 𝗠𝗖  ·  𝗥𝗗𝗫  ·  𝗦𝗲𝗿𝘃𝗲𝗿 〕"
+    await _reply_html(update.message,
+        f"{_title('𝗦𝗘𝗡𝗗  𝗬𝗢𝗨𝗥  𝗙𝗜𝗟𝗘')}\n\n"
+        "Send your encrypted <b>.html</b> file.\n\n"
+        "Supported  ·  <b>.html</b>  ·  <b>.htm</b>\n\n"
+        f"{RULE}\n"
+        "Auto-detects  ·  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
+        "BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server"
     )
 
-# ══════════════════════════════════════════════════════
-#   PHPKOBO  CHECKLIST  ANIMATION
-# ══════════════════════════════════════════════════════
-_PK = [
-    (_premium_emoji("🔎", "PREMIUM_EMOJI_SEARCH_ID"), "𝙴𝚗𝚌𝚛𝚢𝚙𝚝 𝚃𝚢𝚙𝚎  ╌  𝗽𝗵𝗽𝗸𝗼𝗯𝗼"),
-    (_premium_emoji("🔓", "PREMIUM_EMOJI_UNLOCK_ID"), "𝙱𝚢𝚝𝚎𝚜 𝙳𝚎𝚌𝚛𝚢𝚙𝚝𝚎𝚍"),
-    (_premium_emoji("💾", "PREMIUM_EMOJI_SAVE_ID"), "𝙾𝚞𝚝𝚙𝚞𝚝 𝚂𝚊𝚟𝚎𝚍"),
-]
+_PK_STEPS = ["Detect encryption type", "Decrypt bytes",
+             "Save output", "Capture screenshot"]
+_RDX_STEPS = ["Detect encryption type", "Decode layers",
+              "Save output", "Capture screenshot"]
+_SERVER_STEPS = ["Detect encryption type", "Render page",
+                 "Read HTML", "Finalize output"]
+_GENERIC_STEPS = ["Analyze encryption", "Decode layers",
+                  "Save output", "Capture screenshot"]
 
 def _pk_msg(cur):
-    h = f"{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')}  <b>𝗣𝗛𝗣𝗞𝗢𝗕𝗢  𝗗𝗲𝗰𝗿𝘆𝗽𝘁  𝗘𝗻𝗴𝗶𝗻𝗲</b>\n\n"
-    lines = []
-    for i, (icon, label) in enumerate(_PK):
-        if i < cur:    lines.append(f"  ✦  {icon}  {label}")
-        elif i == cur: lines.append(f"  ⟳  {icon}  {label}...")
-        else:          lines.append(f"  ◌  {icon}  {label}")
-    return h + "\n".join(lines)
-
-# ══════════════════════════════════════════════════════
-#   RDX v7.1  CHECKLIST  ANIMATION  (NEW)
-# ══════════════════════════════════════════════════════
-_RDX = [
-    (_premium_emoji("🔍", "PREMIUM_EMOJI_RDX_SEARCH_ID"), "𝙴𝚗𝚌𝚛𝚢𝚙𝚝 𝚃𝚢𝚙𝚎  ╌  𝗥𝗗𝗫 𝘃𝟳.𝟭"),
-    (_premium_emoji("🔑", "PREMIUM_EMOJI_KEY_ID"), "𝙻𝚊𝚢𝚎𝚛 𝙳𝚎𝚌𝚘𝚍𝚒𝚗𝚐"),
-    (_premium_emoji("💾", "PREMIUM_EMOJI_SAVE_ID"), "𝙾𝚞𝚝𝚙𝚞𝚝 𝚂𝚊𝚟𝚎𝚍"),
-]
+    return _progress_text("𝗣𝗛𝗣𝗞𝗢𝗕𝗢  𝗘𝗡𝗚𝗜𝗡𝗘", _PK_STEPS,
+                          cur, [30, 60, 85, 95][min(cur, 3)])
 
 def _rdx_msg(cur):
-    h = f"{_premium_emoji('🔓', 'PREMIUM_EMOJI_UNLOCK_ID')}  <b>𝗥𝗗𝗫  𝗗𝗲𝗰𝗿𝘆𝗽𝘁  𝗘𝗻𝗴𝗶𝗻𝗲  𝘃𝟳.𝟭</b>\n\n"
-    lines = []
-    for i, (icon, label) in enumerate(_RDX):
-        if i < cur:    lines.append(f"  ✦  {icon}  {label}")
-        elif i == cur: lines.append(f"  ⟳  {icon}  {label}...")
-        else:          lines.append(f"  ◌  {icon}  {label}")
-    return h + "\n".join(lines)
-
-# ══════════════════════════════════════════════════════
-#   SERVER ENGINE  PROGRESS BAR  ANIMATION  (Updated)
-# ══════════════════════════════════════════════════════
-_BR = [
-    ( 0,  "𝙴𝚗𝚌𝚛𝚢𝚙𝚝 𝚃𝚢𝚙𝚎  ╌  𝗦𝗲𝗿𝘃𝗲𝗿"),
-    (50,  "𝚁𝚎𝚊𝚍 𝚃𝚑𝚎 𝙷𝚝𝚖𝚕.."),
-    (97,  "𝙵𝚒𝚗𝚊𝚕𝚒𝚣𝚒𝚗𝚐..."),
-]
+    return _progress_text("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _RDX_STEPS,
+                          cur, [30, 60, 85, 95][min(cur, 3)])
 
 def _br_msg(idx):
-    pct, label = _BR[idx % len(_BR)]
-    filled = int(pct / 10)
-    bar    = "█" * filled + "░" * (10 - filled)
-    return (
-        f"{_premium_emoji('🖥️', 'PREMIUM_EMOJI_SERVER_ID')}  <b>𝗦𝗲𝗿𝘃𝗲𝗿  𝗥𝗲𝗻𝗱𝗲𝗿  𝗘𝗻𝗴𝗶𝗻𝗲</b>\n\n"
-        f"  [{bar}]  {pct}%\n\n"
-        f"  🔹  {label}"
-    )
+    pct = min(95, 15 + idx * 20)
+    step = min(3, idx)
+    return _progress_text("𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS, step, pct)
+
+async def _wait_with_progress(msg, task, engine, steps):
+    """Animate progress frames while real work runs; never delays the task."""
+    started = time.monotonic()
+    i = 0
+    while not task.done():
+        elapsed = time.monotonic() - started
+        pct = min(95, 15 + int(elapsed * 18))
+        step = min(len(steps) - 1, int(pct / 30))
+        await _anim_edit(msg, _progress_text(engine, steps, step, pct))
+        i += 1
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=FRAME)
+        except asyncio.TimeoutError:
+            pass
+    return await task
 
 # ══════════════════════════════════════════════════════
-#   DECODE  STEP 2 — PROCESS  (Automatic engine detection)
+#   DECODE PROCESS  (automatic engine detection)
 # ══════════════════════════════════════════════════════
 async def _do_decode(update, context, doc, fname):
-    msg = await _reply_text(update.message, "🛰️  𝙴𝚜𝚝𝚊𝚋𝚕𝚒𝚜𝚑𝚒𝚗𝚐 𝚌𝚘𝚗𝚗𝚎𝚌𝚝𝚒𝚘𝚗...")
+    started = time.monotonic()
+    msg = await _reply_html(update.message, _progress_text(
+        "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+        ["Receive file", "Analyze encryption", "Decode", "Send result"], 0, 10))
+    try:
+        await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
+    except Exception:
+        pass
 
     try:
         file_obj = await context.bot.get_file(doc.file_id)
@@ -927,84 +875,96 @@ async def _do_decode(update, context, doc, fname):
             method     = ""
             tms_cyber = detect_tms_cyber(raw)
 
-            # Preserve the existing progress animation for the older engines.
-            # BASE 777 and SAMRAT MC are intentionally direct, with no animation.
             if not (detect_base_777(raw) or detect_samrat_mc(raw) or tms_cyber):
-                await asyncio.sleep(1.1)
-                await safe_edit(msg, "🧪  𝙰𝚗𝚊𝚕𝚢𝚣𝚒𝚗𝚐 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚒𝚘𝚗...")
+                await _anim_edit(msg, _progress_text(
+                    "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+                    ["Receive file", "Analyze encryption", "Decode", "Send result"], 1, 30))
+                await asyncio.sleep(FRAME)
 
             # ── ENGINE 1: phpkobo ──────────────────────────────────
             if detect_phpkobo(raw):
-                for step in range(len(_PK)):
-                    await safe_edit(msg, _pk_msg(step), parse_mode=ParseMode.HTML)
-                    await asyncio.sleep(1.1)
+                for step in range(3):
+                    await _anim_edit(msg, _pk_msg(step))
+                    await asyncio.sleep(FRAME)
                 decoded = decode_phpkobo(raw)
-                method  = f"{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')}  𝗽𝗵𝗽𝗸𝗼𝗯𝗼 𝙴𝚗𝚐𝚒𝚗𝚎"
+                method  = "phpkobo Engine"
                 with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                await safe_edit(msg, f"{_premium_emoji('📸', 'PREMIUM_EMOJI_CAMERA_ID')}  𝙲𝚊𝚙𝚝𝚞𝚛𝚒𝚗𝚐 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝...", parse_mode=ParseMode.HTML)
+                await _anim_edit(msg, _pk_msg(3))
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["phpkobo"] = db["stats"].get("phpkobo", 0) + 1
 
             # ── ENGINE 2: TMS CYBER ───────────────────────────────
             # Keep this ahead of HB ENC: both wrappers use _0xemj/_0xdata.
             elif tms_cyber:
-                await safe_edit(msg, _tms_cyber_msg(0), parse_mode=ParseMode.HTML)
-                await asyncio.sleep(0.6)
+                await _anim_edit(msg, _tms_cyber_msg(0))
+                await asyncio.sleep(FRAME)
                 decoded = decode_tms_cyber(raw)
-                method = f"{_premium_emoji('🛡️', 'PREMIUM_EMOJI_TMS_DECODE_ID')}  𝗧𝗠𝗦 𝗖𝗬𝗕𝗘𝗥 𝙴𝚗𝚐𝚒𝚗𝚎"
+                method = "TMS CYBER Engine"
                 with open(out_path, "w", encoding="utf-8") as f:
                     f.write(decoded)
+                await _anim_edit(msg, _tms_cyber_msg(2))
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["tms_cyber"] = db["stats"].get("tms_cyber", 0) + 1
 
             # ── ENGINE 3: HB ENC V1 ────────────────────────────────
             elif detect_custom_cipher(raw):
-                await safe_edit(msg, "🧬  𝗛𝗕 𝗘𝗡𝗖 𝗩𝟭 𝙳𝚎𝚝𝚎𝚌𝚝𝚎𝚍...")
-                await asyncio.sleep(1.1)
+                await _anim_edit(msg, _progress_text(
+                    "𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
+                await asyncio.sleep(FRAME)
                 decoded = decode_custom_cipher(raw)
-                method = "🧬  𝗛𝗕 𝗘𝗡𝗖 𝗩𝟭 𝙴𝚗𝚐𝚒𝚗𝚎"
+                method = "HB ENC V1 Engine"
                 with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                await safe_edit(msg, "🔓  𝗛𝗕 𝗘𝗡𝗖 𝗩𝟭 𝙻𝚊𝚢𝚎𝚛𝚜 𝙳𝚎𝚌𝚘𝚍𝚎𝚍...")
+                await _anim_edit(msg, _progress_text(
+                    "𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["custom"] = db["stats"].get("custom", 0) + 1
 
             # ── ENGINE 4: SAMRAT MC ───────────────────────────────
             elif detect_samrat_mc(raw):
+                await _anim_edit(msg, _progress_text(
+                    "𝗦𝗔𝗠𝗥𝗔𝗧  𝗠𝗖  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
+                await asyncio.sleep(FRAME)
                 decoded = decode_samrat_mc(raw)
-                method = f"{_premium_emoji('🔐', 'PREMIUM_EMOJI_SAMRAT_ID')}  𝗦𝗔𝗠𝗥𝗔𝗧 𝗠𝗖 𝙴𝚗𝚐𝚒𝚗𝚎"
+                method = "SAMRAT MC Engine"
                 with open(out_path, "w", encoding="utf-8") as f:
                     f.write(decoded)
-                await safe_edit(msg, f"{_premium_emoji('📸', 'PREMIUM_EMOJI_CAMERA_ID')}  𝙲𝚊𝚙𝚝𝚞𝚛𝚒𝚗𝚐 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝...", parse_mode=ParseMode.HTML)
+                await _anim_edit(msg, _progress_text(
+                    "𝗦𝗔𝗠𝗥𝗔𝗧  𝗠𝗖  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["samrat_mc"] = db["stats"].get("samrat_mc", 0) + 1
 
             # ── ENGINE 5: BASE 777 ────────────────────────────────
             elif detect_base_777(raw):
+                await _anim_edit(msg, _progress_text(
+                    "𝗕𝗔𝗦𝗘  𝟳𝟳𝟳  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
+                await asyncio.sleep(FRAME)
                 decoded = decode_base_777(raw)
-                method = f"{_premium_emoji('🧱', 'PREMIUM_EMOJI_BASE777_ID')}  𝗕𝗔𝗦𝗘 𝟳𝟳𝟳 𝙴𝚗𝚐𝚒𝚗𝚎"
+                method = "BASE 777 Engine"
                 with open(out_path, "w", encoding="utf-8") as f:
                     f.write(decoded)
-                await safe_edit(msg, f"{_premium_emoji('📸', 'PREMIUM_EMOJI_CAMERA_ID')}  𝙲𝚊𝚙𝚝𝚞𝚛𝚒𝚗𝚐 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝...", parse_mode=ParseMode.HTML)
+                await _anim_edit(msg, _progress_text(
+                    "𝗕𝗔𝗦𝗘  𝟳𝟳𝟳  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["base_777"] = db["stats"].get("base_777", 0) + 1
 
             # ── ENGINE 6: RDX v7.1 ────────────────────────────────
             elif detect_rdx(raw):
-                # Start decode task in background
                 rdx_task = asyncio.create_task(decode_rdx(in_path, out_path))
-                # Show animated checklist while task runs
-                for step in range(len(_RDX)):
-                    await safe_edit(msg, _rdx_msg(step), parse_mode=ParseMode.HTML)
-                    await asyncio.sleep(3.0)
-                # If still running, show finalizing
+                for step in range(3):
+                    await _anim_edit(msg, _rdx_msg(step))
+                    await asyncio.sleep(FRAME)
                 if not rdx_task.done():
-                    await safe_edit(msg, "⚙️  𝙵𝚒𝚗𝚊𝚕𝚒𝚣𝚒𝚗𝚐 𝚁𝙳𝚇 𝚍𝚎𝚌𝚘𝚍𝚎...")
+                    try:
+                        await _wait_with_progress(
+                            msg, rdx_task, "𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _RDX_STEPS)
+                    except Exception:
+                        pass  # handled by the fallback boundary below
                 try:
                     # Keep the fallback boundary around decoding only.  A
                     # screenshot/rendering failure must not re-run the
                     # encrypted input through the Server engine.
                     decoded    = await rdx_task
-                    method     = f"{_premium_emoji('🔓', 'PREMIUM_EMOJI_UNLOCK_ID')}  𝗥𝗗𝗫 𝘃𝟳.𝟭 𝙴𝚗𝚐𝚒𝚗𝚎"
+                    method     = "RDX v7.1 Engine"
                     with open(out_path, "w", encoding="utf-8") as f:
                         f.write(decoded)
                     db["stats"]["rdx"] = db["stats"].get("rdx", 0) + 1
@@ -1012,30 +972,24 @@ async def _do_decode(update, context, doc, fname):
                     # Fallback to Server engine only when the RDX decoder
                     # itself failed.  Never use it for screenshot failures.
                     logger.warning(f"RDX engine failed ({rdx_e}), falling back to Server engine")
-                    await safe_edit(msg, "⚠️  𝚁𝙳𝚇 𝚏𝚊𝚒𝚕𝚎𝚍, 𝚞𝚜𝚒𝚗𝚐 𝚂𝚎𝚛𝚟𝚎𝚛 𝙴𝚗𝚐𝚒𝚗𝚎...")
-                    await asyncio.sleep(3.0)
+                    await _anim_edit(msg, _progress_text(
+                        "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS, 0, 15))
                     task = asyncio.create_task(render_html(in_path))
-                    i = 0
-                    while not task.done():
-                        await safe_edit(msg, _br_msg(i), parse_mode=ParseMode.HTML)
-                        i += 1; await asyncio.sleep(3.0)
-                    decoded, screenshot = await task
-                    method = "🖥️  𝗦𝗲𝗿𝘃𝗲𝗿 𝙴𝚗𝚐𝚒𝚗𝚎 (𝚏𝚊𝚕𝗹𝗯𝗮𝗰𝗸)"
+                    decoded, screenshot = await _wait_with_progress(
+                        msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                    method = "Server Engine (fallback)"
                     with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                     db["stats"]["server"] = db["stats"].get("server", 0) + 1
                 else:
-                    await safe_edit(msg, f"{_premium_emoji('📸', 'PREMIUM_EMOJI_CAMERA_ID')}  𝙲𝚊𝚙𝚝𝚞𝚛𝚒𝚗𝚐 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝...", parse_mode=ParseMode.HTML)
+                    await _anim_edit(msg, _rdx_msg(3))
                     screenshot = await take_screenshot(out_path)
 
-            # ── ENGINE 4: Server / Browser ─────────────────────────
+            # ── ENGINE 7: Server / Browser ─────────────────────────
             else:
                 task = asyncio.create_task(render_html(in_path))
-                i = 0
-                while not task.done():
-                    await safe_edit(msg, _br_msg(i), parse_mode=ParseMode.HTML)
-                    i += 1; await asyncio.sleep(3.0)
-                decoded, screenshot = await task
-                method = "🖥️  𝗦𝗲𝗿𝘃𝗲𝗿 𝙴𝚗𝚐𝚒𝚗𝚎"
+                decoded, screenshot = await _wait_with_progress(
+                    msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                method = "Server Engine"
                 with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                 db["stats"]["server"] = db["stats"].get("server", 0) + 1
 
@@ -1045,47 +999,51 @@ async def _do_decode(update, context, doc, fname):
 
             # ── Send results ───────────────────────────────────────
             if tms_cyber:
-                await safe_edit(msg, _tms_cyber_msg(1), parse_mode=ParseMode.HTML)
-                await asyncio.sleep(0.6)
+                await _anim_edit(msg, _tms_cyber_msg(3))
             else:
-                await safe_edit(msg, "✦  𝙳𝚘𝚗𝚎!  𝚂𝚎𝚗𝚍𝚒𝚗𝚐 𝚛𝚎𝚜𝚞𝚕𝚝𝚜...")
-                await asyncio.sleep(0.4)
+                await _anim_edit(msg, _progress_text(
+                    "𝗗𝗘𝗖𝗢𝗗𝗘  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘",
+                    ["Receive file", "Analyze encryption", "Decode", "Send result"], 4, 100))
+            await asyncio.sleep(0.25)
+            elapsed = time.monotonic() - started
+            try:
+                await context.bot.send_chat_action(
+                    update.effective_chat.id, ChatAction.UPLOAD_DOCUMENT)
+            except Exception:
+                pass
 
             if screenshot:
                 import io
                 await update.message.reply_photo(
                     photo=io.BytesIO(screenshot),
-                    caption=_premiumize_html((
-                        f"{_premium_emoji('🖼️', 'PREMIUM_EMOJI_IMAGE_ID')}  <b>𝗣𝗮𝗴𝗲 𝗦𝗰𝗿𝗲𝗲𝗻𝘀𝗵𝗼𝘁</b>\n\n"
-                        f"{_premium_emoji('⚙️', 'PREMIUM_EMOJI_GEAR_ID')}  <b>𝗠𝗲𝘁𝗵𝗼𝗱</b>  ╌  {method}\n"
-                        f"{_premium_emoji('📎', 'PREMIUM_EMOJI_ATTACHMENT_ID')}  𝙵𝚒𝚕𝚎 𝚜𝚎𝚗𝚍𝚒𝚗𝚐 𝚋𝚎𝚕𝚘𝚠 ↓"
-                    )),
+                    caption=(
+                        f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧')}\n\n"
+                        f"Method  ·  <b>{_esc(method)}</b>\n"
+                        "Decoded file below"
+                    ),
                     parse_mode=ParseMode.HTML,
                 )
 
             with open(out_path, "rb") as f:
                 await update.message.reply_document(
                     document=f, filename=out_name,
-                    caption=_premiumize_html((
-                        "╔══════════════════════════╗\n"
-                        f"  {_premium_emoji('✅', 'PREMIUM_EMOJI_CHECK_ID')}  <b>𝗗𝗲𝗰𝗼𝗱𝗲 𝗦𝘂𝗰𝗰𝗲𝘀𝘀𝗳𝘂𝗹!</b>\n"
-                        "╚══════════════════════════╝\n\n"
-                        f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  <b>𝗙𝗶𝗹𝗲</b>    ╌  <code>{out_name}</code>\n"
-                        f"{_premium_emoji('⚙️', 'PREMIUM_EMOJI_GEAR_ID')}  <b>𝗠𝗲𝘁𝗵𝗼𝗱</b>  ╌  {method}"
-                    )),
+                    caption=(
+                        f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟')}\n\n"
+                        f"File    ·  <code>{_esc(out_name)}</code>\n"
+                        f"Method  ·  <b>{_esc(method)}</b>\n"
+                        f"Time    ·  <b>{elapsed:.1f}s</b>"
+                    ),
                     parse_mode=ParseMode.HTML,
                 )
             try: await msg.delete()
-            except: pass
+            except Exception: pass
 
     except Exception as e:
         logger.error(f"Decode error: {e}")
         await safe_edit(
             msg,
-            "╔══════════════════╗\n"
-            "  ❌  <b>𝗗𝗲𝗰𝗼𝗱𝗲 𝗙𝗮𝗶𝗹𝗲𝗱</b>\n"
-            "╚══════════════════╝\n\n"
-            f"<code>{e}</code>",
+            f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗')}\n\n"
+            f"<code>{_esc(str(e))}</code>",
             parse_mode=ParseMode.HTML)
 
 # ══════════════════════════════════════════════════════
@@ -1093,91 +1051,78 @@ async def _do_decode(update, context, doc, fname):
 # ══════════════════════════════════════════════════════
 async def _dev_info(update, context):
     txt = (
-        "╔══════════════════════════╗\n"
-        f"  {_premium_emoji('🧑‍💻', 'PREMIUM_EMOJI_DEVELOPER_ID')}  <b>𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿 𝗣𝗿𝗼𝗳𝗶𝗹𝗲</b>\n"
-        "╚══════════════════════════╝\n\n"
-        "🏷  <b>𝗡𝗮𝗺𝗲</b>   ╌  𝘽𝘿 𝘼𝙇𝘼𝙈𝙄𝙉\n\n"
-        "🎯  <b>𝗗𝗿𝗲𝗮𝗺</b>  ╌  𝙃𝙖𝙘𝙠𝙞𝙣𝙜  ♦  𝙏𝙧𝙖𝙙𝙞𝙣𝙜  ♦  𝙈𝙤𝙣𝙚𝙮\n\n"
-        "💡  <b>𝗪𝗼𝗿𝗸</b>   ╌  𝙉𝙤𝙩 𝘼𝙣𝙮𝙩𝙝𝙞𝙣𝙜\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🛠  <b>𝗕𝗼𝘁 𝗜𝗻𝗳𝗼</b>\n\n"
-        "◈  𝗽𝗵𝗽𝗸𝗼𝗯𝗼  𝙴𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  𝗥𝗗𝗫 𝘃𝟳.𝟭  𝙴𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  𝗦𝗲𝗿𝘃𝗲𝗿    𝙴𝚗𝚐𝚒𝚗𝚎\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "𝚃𝚑𝚊𝚗𝚔𝚜 𝚏𝚘𝚛 𝚟𝚒𝚜𝚒𝚝𝚒𝚗𝚐!  𝙷𝚒𝚝 𝚝𝚑𝚎 𝚋𝚞𝚝𝚝𝚘𝚗 ↓"
+        f"{_title('𝗗𝗘𝗩𝗘𝗟𝗢𝗣𝗘𝗥  𝗣𝗥𝗢𝗙𝗜𝗟𝗘')}\n\n"
+        "Name    ·  <b>BD ALAMIN</b>\n\n"
+        "Dream   ·  Hacking  ·  Trading  ·  Money\n\n"
+        "Work    ·  Not Anything\n\n"
+        f"{RULE}\n"
+        "<b>𝗕𝗢𝗧  𝗜𝗡𝗙𝗢</b>\n\n"
+        "01  phpkobo      ·  engine\n"
+        "02  HB ENC V1    ·  engine\n"
+        "03  SAMRAT MC    ·  engine\n"
+        "04  BASE 777     ·  engine\n"
+        "05  TMS CYBER    ·  engine\n"
+        "06  RDX v7.1     ·  engine\n"
+        "07  Server       ·  engine\n\n"
+        f"{RULE}\n"
+        "Thanks for visiting."
     )
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("𝗖𝗼𝗻𝘁𝗮𝗰𝘁 𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿",
                              url=f"https://t.me/{OWNER_USERNAME}",
-                             style=_button_style("BUTTON_STYLE_CONTACT", "primary"),
-                             icon_custom_emoji_id=_button_emoji("BUTTON_EMOJI_CONTACT"))
+                             style="primary")
     ]])
     await _reply_html(update.message, txt, reply_markup=kb)
 
-# ══════════════════════════════════════════════════════
-#   BOT STATISTICS  — New Design
-# ══════════════════════════════════════════════════════
 async def _bot_status(update, context):
     pub  = sum(1 for c in db["channels"] if c.get("type","public") == "public")
     priv = sum(1 for c in db["channels"] if c.get("type") == "private")
-    pk   = db["stats"].get("phpkobo", 0)
-    samrat_mc = db["stats"].get("samrat_mc", 0)
-    base_777 = db["stats"].get("base_777", 0)
-    tms_cyber = db["stats"].get("tms_cyber", 0)
-    rdx  = db["stats"].get("rdx", 0)
-    srv  = db["stats"].get("server", 0)
     txt  = (
-        "╔══════════════════════════╗\n"
-        f"  {_premium_emoji('📊', 'PREMIUM_EMOJI_STATS_ID')}  <b>𝗕𝗼𝘁 𝗦𝘁𝗮𝘁𝗶𝘀𝘁𝗶𝗰𝘀</b>\n"
-        "╚══════════════════════════╝\n\n"
-        f"{_premium_emoji('👥', 'PREMIUM_EMOJI_USERS_ID')}  <b>𝗧𝗼𝘁𝗮𝗹 𝗨𝘀𝗲𝗿𝘀</b>     ╌  <b>{len(db['users'])}</b>\n\n"
-        f"{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')}  <b>𝗗𝗲𝗰𝗼𝗱𝗲𝘀 𝗗𝗼𝗻𝗲</b>   ╌  <b>{db['stats'].get('total_decodes',0)}</b>\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "〔 𝗘𝗻𝗴𝗶𝗻𝗲 𝗕𝗿𝗲𝗮𝗸𝗱𝗼𝘄𝗻 〕\n\n"
-        f"{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')}  <b>𝗽𝗵𝗽𝗸𝗼𝗯𝗼</b>  ╌  <b>{pk}</b>\n"
-        f"🔐  <b>𝗦𝗔𝗠𝗥𝗔𝗧 𝗠𝗖</b>  ╌  <b>{samrat_mc}</b>\n"
-        f"{_premium_emoji('🧱', 'PREMIUM_EMOJI_BASE777_ID')}  <b>𝗕𝗔𝗦𝗘 𝟳𝟳𝟳</b>  ╌  <b>{base_777}</b>\n"
-        f"{_premium_emoji('🛡️', 'PREMIUM_EMOJI_TMS_DECODE_ID')}  <b>𝗧𝗠𝗦 𝗖𝗬𝗕𝗘𝗥</b>  ╌  <b>{tms_cyber}</b>\n"
-        f"{_premium_emoji('🔓', 'PREMIUM_EMOJI_UNLOCK_ID')}  <b>𝗥𝗗𝗫 𝘃𝟳.𝟭</b>  ╌  <b>{rdx}</b>\n"
-        f"{_premium_emoji('🖥️', 'PREMIUM_EMOJI_SERVER_ID')}  <b>𝗦𝗲𝗿𝘃𝗲𝗿</b>    ╌  <b>{srv}</b>\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"{_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗣𝘂𝗯 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀</b>   ╌  <b>{pub}</b>\n\n"
-        f"🔐  <b>𝗣𝗿𝗶𝘃 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀</b>  ╌  <b>{priv}</b>\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🖤  𝙸 𝚕𝚘𝚟𝚎 𝚖𝚢 𝚞𝚜𝚎𝚛𝚜 — 𝚒𝚝'𝚜 𝚏𝚛𝚎𝚎."
+        f"{_title('𝗕𝗢𝗧  𝗦𝗧𝗔𝗧𝗜𝗦𝗧𝗜𝗖𝗦')}\n\n"
+        f"Total Users    ·  <b>{len(db['users'])}</b>\n"
+        f"Decodes Done   ·  <b>{db['stats'].get('total_decodes',0)}</b>\n\n"
+        f"{RULE}\n"
+        "<b>𝗘𝗡𝗚𝗜𝗡𝗘  𝗕𝗥𝗘𝗔𝗞𝗗𝗢𝗪𝗡</b>\n\n"
+        f"01  phpkobo    ·  <b>{db['stats'].get('phpkobo',0)}</b>\n"
+        f"02  HB ENC V1  ·  <b>{db['stats'].get('custom',0)}</b>\n"
+        f"03  SAMRAT MC  ·  <b>{db['stats'].get('samrat_mc',0)}</b>\n"
+        f"04  BASE 777   ·  <b>{db['stats'].get('base_777',0)}</b>\n"
+        f"05  TMS CYBER  ·  <b>{db['stats'].get('tms_cyber',0)}</b>\n"
+        f"06  RDX v7.1   ·  <b>{db['stats'].get('rdx',0)}</b>\n"
+        f"07  Server     ·  <b>{db['stats'].get('server',0)}</b>\n\n"
+        f"{RULE}\n"
+        f"Public Channels   ·  <b>{pub}</b>\n"
+        f"Private Channels  ·  <b>{priv}</b>\n\n"
+        f"{RULE}\n"
+        "Free for everyone."
     )
     await _reply_html(update.message, txt)
 
-# ══════════════════════════════════════════════════════
-#   ADMIN PANEL
-# ══════════════════════════════════════════════════════
 def _panel_text():
     pub  = sum(1 for c in db["channels"] if c.get("type","public") == "public")
     priv = sum(1 for c in db["channels"] if c.get("type") == "private")
-    st   = "🟢  𝙾𝚗𝚕𝚒𝚗𝚎" if bot_active() else "🔴  𝙾𝚏𝚏𝚕𝚒𝚗𝚎"
+    st   = "●  Online" if bot_active() else "○  Offline"
     return (
-        "╔══════════════════════════╗\n"
-        "  👑  <b>𝗔𝗱𝗺𝗶𝗻  𝗣𝗮𝗻𝗲𝗹</b>\n"
-        "╚══════════════════════════╝\n\n"
-        f"🤖  <b>𝗦𝘁𝗮𝘁𝘂𝘀</b>    ╌  {st}\n"
-        f"👥  <b>𝗨𝘀𝗲𝗿𝘀</b>     ╌  <b>{len(db['users'])}</b>\n"
-        f"{_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗣𝘂𝗯 𝗖𝗵</b>   ╌  <b>{pub}</b>\n"
-        f"🔐  <b>𝗣𝗿𝗶𝘃 𝗖𝗵</b>  ╌  <b>{priv}</b>\n"
-        f"🛡  <b>𝗔𝗱𝗺𝗶𝗻𝘀</b>   ╌  <b>{len(db['admins'])}</b>\n"
-        f"{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')}  <b>𝗗𝗲𝗰𝗼𝗱𝗲𝘀</b>  ╌  <b>{db['stats'].get('total_decodes',0)}</b>"
+        f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗣𝗔𝗡𝗘𝗟')}\n\n"
+        f"Status    ·  <b>{st}</b>\n"
+        f"Users     ·  <b>{len(db['users'])}</b>\n"
+        f"Public    ·  <b>{pub}</b>\n"
+        f"Private   ·  <b>{priv}</b>\n"
+        f"Admins    ·  <b>{len(db['admins'])}</b>\n"
+        f"Decodes   ·  <b>{db['stats'].get('total_decodes',0)}</b>"
     )
 
 def _panel_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📡  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels"),
-         InlineKeyboardButton("🛡  𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins")],
-        [InlineKeyboardButton("🚷  𝗕𝗮𝗻",         callback_data="admin_ban"),
-         InlineKeyboardButton("✅  𝗨𝗻𝗯𝗮𝗻",       callback_data="admin_unban")],
-        [InlineKeyboardButton("📣  𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁",  callback_data="admin_broadcast"),
-         InlineKeyboardButton("🗄  𝗗𝗕 𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export")],
-        [InlineKeyboardButton("🔴  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗙𝗙" if bot_active() else "🟢  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗡",
-                              callback_data="admin_toggle_bot")],
+        [InlineKeyboardButton("𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels", style="primary"),
+         InlineKeyboardButton("𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins", style="primary")],
+        [InlineKeyboardButton("𝗕𝗮𝗻",         callback_data="admin_ban", style="danger"),
+         InlineKeyboardButton("𝗨𝗻𝗯𝗮𝗻",       callback_data="admin_unban", style="success")],
+        [InlineKeyboardButton("𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁",  callback_data="admin_broadcast", style="primary"),
+         InlineKeyboardButton("𝗗𝗕 𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success")],
+        [InlineKeyboardButton("𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗙𝗙" if bot_active() else "𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗡",
+                              callback_data="admin_toggle_bot",
+                              style="danger" if bot_active() else "success")],
     ])
 
 async def _show_admin_panel(update, context):
@@ -1190,21 +1135,12 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     register_user(user)
     if not bot_active() and not is_admin(user.id):
-        await _reply_text(update.message, "🔴  𝗕𝗼𝘁 𝗶𝘀 𝗼𝗳𝗳𝗹𝗶𝗻𝗲.  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚕𝚊𝚝𝚎𝚛."); return
+        await _reply_text(update.message, "Bot is offline. Please try again later."); return
     if is_banned(user.id):
         await _reply_html(update.message, ban_text(user.id)); return
     joined, missing = await check_channels(context.bot, user.id)
     if not joined:
-        n = len(missing)
-        await _reply_html(update.message, 
-            "╔══════════════════════════╗\n"
-            f"  {_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗖𝗵𝗮𝗻𝗻𝗲𝗹 𝗩𝗲𝗿𝗶𝗳𝗶𝗰𝗮𝘁𝗶𝗼𝗻</b>\n"
-            "╚══════════════════════════╝\n\n"
-            f"𝙹𝚘𝚒𝚗 <b>{n}</b> 𝚌𝚑𝚊𝚗𝚗𝚎𝚕{'𝚜' if n>1 else ''} 𝚝𝚘 𝚞𝚜𝚎 𝚝𝚑𝚒𝚜 𝚋𝚘𝚝.\n\n"
-            "𝚃𝚊𝚙 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚓𝚘𝚒𝚗, 𝚝𝚑𝚎𝚗 𝚙𝚛𝚎𝚜𝚜 𝚝𝚑𝚎 𝚋𝚞𝚝𝚝𝚘𝚗 ↓",
-            reply_markup=joined_reply_kb(),
-        )
-        await _reply_text(update.message, f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀 𝘁𝗼 𝗝𝗼𝗶𝗻:", parse_mode=ParseMode.HTML, reply_markup=channels_inline_kb(missing))
+        await send_force_join(context.bot, user.id, missing)
         return
     await send_welcome(context.bot, user.id, user.first_name)
 
@@ -1212,7 +1148,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.data.startswith("admin_"):
         if not is_admin(q.from_user.id):
-            await q.answer("❌  𝗔𝗰𝗰𝗲𝘀𝘀 𝗗𝗲𝗻𝗶𝗲𝗱!", show_alert=True); return
+            await q.answer("Access Denied.", show_alert=True); return
         await _admin_cb(update, context, q.data)
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1220,12 +1156,12 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not bot_active() and not is_admin(user.id): return
     if is_banned(user.id): return
     if not context.user_data.get("waiting_for_html"):
-        await _reply_html(update.message, 
-            f"⚠️  𝙿𝚛𝚎𝚜𝚜  <b>{_premium_emoji('⚡', 'PREMIUM_EMOJI_LIGHTNING_ID')} 𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿</b>  𝚏𝚒𝚛𝚜𝚝.", reply_markup=main_kb()); return
+        await _reply_html(update.message,
+            "Press <b>HTML Decoder</b> first.", reply_markup=main_kb()); return
     doc   = update.message.document
     fname = doc.file_name or "file.html"
     if not (fname.lower().endswith(".html") or fname.lower().endswith(".htm")):
-        await _reply_html(update.message, "⚠️  𝙾𝚗𝚕𝚢 <b>.html</b> / <b>.htm</b> 𝚏𝚒𝚕𝚎𝚜 𝚜𝚞𝚙𝚙𝚘𝚛𝚝𝚎𝚍."); return
+        await _reply_html(update.message, "Only <b>.html</b> / <b>.htm</b> files are supported."); return
     context.user_data["waiting_for_html"] = False
     await _do_decode(update, context, doc, fname)
 
@@ -1235,7 +1171,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if text == "#000000":
         if is_admin(user.id): await _show_admin_panel(update, context)
-        else: await _reply_text(update.message, "❌  𝗔𝗰𝗰𝗲𝘀𝘀 𝗗𝗲𝗻𝗶𝗲𝗱.")
+        else: await _reply_text(update.message, "Access Denied.")
         return
 
     action = context.user_data.get("admin_action")
@@ -1243,10 +1179,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _process_admin_input(update, context, action, text); return
 
     if not bot_active() and not is_admin(user.id):
-        await _reply_text(update.message, "🔴  𝗕𝗼𝘁 𝗶𝘀 𝗼𝗳𝗳𝗹𝗶𝗻𝗲."); return
+        await _reply_text(update.message, "Bot is offline."); return
     if is_banned(user.id): return
     if context.user_data.get("waiting_for_html"):
-        await _reply_text(update.message, f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  𝙿𝚕𝚎𝚊𝚜𝚎 𝚜𝚎𝚗𝚍 𝚊 .𝚑𝚝𝚖𝚕 𝚏𝚒𝚕𝚎.", parse_mode=ParseMode.HTML); return
+        await _reply_text(update.message, "Please send a .html file."); return
 
     if "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱" in text or "Joined" in text:
         rec = db["users"].setdefault(user.id, {"username":"","name":"","joined":"","banned":False,"private_acked":[]})
@@ -1257,11 +1193,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         save_db(db)
         joined, missing = await check_channels(context.bot, user.id)
         if not joined:
-            n = len(missing)
-            await _reply_html(update.message, 
-                f"⚠️  <b>𝗡𝗼𝘁 𝗬𝗲𝘁!</b>  𝚂𝚝𝚒𝚕𝚕 <b>{n}</b> 𝚌𝚑𝚊𝚗𝚗𝚎𝚕{'𝚜' if n>1 else ''} 𝚙𝚎𝚗𝚍𝚒𝚗𝚐 ↓",
-                reply_markup=joined_reply_kb())
-            await _reply_text(update.message, f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  𝗣𝗲𝗻𝗱𝗶𝗻𝗴 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀:", parse_mode=ParseMode.HTML, reply_markup=channels_inline_kb(missing))
+            await send_force_join(
+                context.bot, user.id, missing,
+                note=f"Not yet. Still <b>{len(missing)}</b> channel(s) pending.")
             return
         if is_banned(user.id): await _reply_html(update.message, ban_text(user.id)); return
         await send_welcome(context.bot, user.id, user.first_name); return
@@ -1269,21 +1203,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if "𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿" in text or "Decode" in text:
         joined, missing = await check_channels(context.bot, user.id)
         if not joined:
-            n = len(missing)
-            await _reply_html(update.message, 
-                f"{_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗝𝗼𝗶𝗻 𝗥𝗲𝗾𝘂𝗶𝗿𝗲𝗱</b>  ╌  𝙹𝚘𝚒𝚗 <b>{n}</b> 𝚌𝚑𝚊𝚗𝚗𝚎𝚕{'𝚜' if n>1 else ''} 𝚏𝚒𝚛𝚜𝚝 ↓",
-                reply_markup=joined_reply_kb())
-            await _reply_text(update.message, f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀:", parse_mode=ParseMode.HTML, reply_markup=channels_inline_kb(missing)); return
+            await send_force_join(context.bot, user.id, missing); return
         await _decode_start(update, context)
 
     elif "𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿" in text or "Developer" in text:
         joined, missing = await check_channels(context.bot, user.id)
         if not joined:
-            n = len(missing)
-            await _reply_html(update.message, 
-                f"{_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗝𝗼𝗶𝗻 𝗥𝗲𝗾𝘂𝗶𝗿𝗲𝗱</b>  ╌  𝙹𝚘𝚒𝚗 <b>{n}</b> 𝚌𝚑𝚊𝚗𝚗𝚎𝚕{'𝚜' if n>1 else ''} 𝚏𝚒𝚛𝚜𝚝 ↓",
-                reply_markup=joined_reply_kb())
-            await _reply_text(update.message, f"{_premium_emoji('🗂', 'PREMIUM_EMOJI_FOLDER_ID')}  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀:", parse_mode=ParseMode.HTML, reply_markup=channels_inline_kb(missing)); return
+            await send_force_join(context.bot, user.id, missing); return
         await _dev_info(update, context)
 
     # Statistics hidden from users — accessible via admin panel only
@@ -1294,117 +1220,118 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _admin_cb(update, context, data):
     q = update.callback_query
     async def edit(txt, kb=None):
-        try: await q.message.edit_text(_premiumize_html(txt), parse_mode=ParseMode.HTML, reply_markup=kb)
-        except: pass
+        try: await q.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        except Exception: pass
 
     if data == "admin_back": await edit(_panel_text(), _panel_kb())
 
     elif data == "admin_toggle_bot":
         db["settings"]["bot_active"] = not bot_active(); save_db(db)
-        await q.answer(f"Bot is now {'Online' if bot_active() else 'Offline'}!", show_alert=True)
+        await q.answer(f"Bot is now {'Online' if bot_active() else 'Offline'}.", show_alert=True)
         await edit(_panel_text(), _panel_kb())
 
     elif data == "admin_export":
         try:
             with open(DB_FILE,"rb") as f:
                 await context.bot.send_document(q.from_user.id, f, filename="database.pkl",
-                                                caption="🗄  𝗗𝗮𝘁𝗮𝗯𝗮𝘀𝗲 𝚎𝚡𝚙𝚘𝚛𝚝𝚎𝚍!")
-            await q.answer("✅  Sent!", show_alert=True)
-        except Exception as e: await q.answer(f"❌ {e}", show_alert=True)
+                                                caption="Database exported.")
+            await q.answer("Sent.", show_alert=True)
+        except Exception as e: await q.answer(str(e)[:180], show_alert=True)
 
     elif data == "admin_channels":
-        txt = f"╔══════════════════════╗\n  {_premium_emoji('📡', 'PREMIUM_EMOJI_RADAR_ID')}  <b>𝗖𝗵𝗮𝗻𝗻𝗲𝗹 𝗟𝗶𝘀𝘁</b>\n╚══════════════════════╝\n\n"
+        txt = f"{_title('𝗖𝗛𝗔𝗡𝗡𝗘𝗟  𝗟𝗜𝗦𝗧')}\n\n"
         for i,ch in enumerate(db["channels"],1):
-            is_public = ch.get("type", "public") == "public"
-            icon = _premium_emoji("📡", "PREMIUM_EMOJI_RADAR_ID") if is_public else _premium_emoji("🔐", "PREMIUM_EMOJI_LOCK_ID")
-            lbl  = "𝗣𝘂𝗯𝗹𝗶𝗰" if ch.get("type","public")=="public" else "𝗣𝗿𝗶𝘃𝗮𝘁𝗲"
-            txt += f"  {i}.  {icon}  <b>{ch.get('name','?')}</b>  ╌  {lbl}\n"
-        if not db["channels"]: txt += "  𝙽𝚘 𝚌𝚑𝚊𝚗𝚗𝚎𝚕𝚜 𝚊𝚍𝚍𝚎𝚍 𝚢𝚎𝚝."
+            lbl  = "Public" if ch.get("type","public")=="public" else "Private"
+            txt += f"{i:02d}  <b>{_esc(str(ch.get('name','?')))}</b>  ·  {lbl}\n"
+        if not db["channels"]: txt += "No channels added yet."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("➕  𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰",  callback_data="admin_add_public_channel"),
-             InlineKeyboardButton("➕  𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", callback_data="admin_add_private_channel")],
-            [InlineKeyboardButton("🗑  𝗥𝗲𝗺𝗼𝘃𝗲",      callback_data="admin_remove_channel")],
-            [InlineKeyboardButton("🔙  𝗕𝗮𝗰𝗸",         callback_data="admin_back")],
+            [InlineKeyboardButton("𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰",  callback_data="admin_add_public_channel", style="primary"),
+             InlineKeyboardButton("𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", callback_data="admin_add_private_channel", style="primary")],
+            [InlineKeyboardButton("𝗥𝗲𝗺𝗼𝘃𝗲",      callback_data="admin_remove_channel", style="danger")],
+            [InlineKeyboardButton("𝗕𝗮𝗰𝗸",         callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_public_channel":
         context.user_data["admin_action"] = "add_public_channel"
         await edit(
-            "📡  <b>𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹</b>\n\n"
-            "𝚂𝚎𝚗𝚍 𝚒𝚗 𝚝𝚑𝚒𝚜 𝚏𝚘𝚛𝚖𝚊𝚝:\n\n"
+            f"{_title('𝗔𝗗𝗗  𝗣𝗨𝗕𝗟𝗜𝗖  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\n"
+            "Send in this format:\n\n"
             "<code>CHANNEL_ID | CHANNEL_LINK</code>\n\n"
-            "𝙾𝚛 𝚓𝚞𝚜𝚝: <code>@username</code>\n\n"
-            "⚠️  𝙱𝚘𝚝 𝚖𝚞𝚜𝚝 𝚋𝚎 𝚊𝚗 <b>𝗔𝗱𝗺𝗶𝗻</b> 𝚘𝚏 𝚝𝚑𝚎 𝚌𝚑𝚊𝚗𝚗𝚎𝚕."
+            "Or just: <code>@username</code>\n\n"
+            "Bot must be an <b>Admin</b> of the channel."
         )
 
     elif data == "admin_add_private_channel":
         context.user_data["admin_action"] = "add_private_channel"
         await edit(
-            "🔐  <b>𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹</b>\n\n"
-            "𝚂𝚎𝚗𝚍 𝚒𝚗 𝚝𝚑𝚒𝚜 𝚏𝚘𝚛𝚖𝚊𝚝:\n\n"
+            f"{_title('𝗔𝗗𝗗  𝗣𝗥𝗜𝗩𝗔𝗧𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\n"
+            "Send in this format:\n\n"
             "<code>CHANNEL_ID | INVITATION_LINK</code>\n\n"
-            "𝙴𝚡: <code>-1001234567890 | https://t.me/+aBcD</code>\n\n"
-            "📌  𝙻𝚒𝚗𝚔 𝚖𝚞𝚜𝚝 𝚜𝚝𝚊𝚛𝚝 𝚠𝚒𝚝𝚑 <b>https://t.me/+</b>"
+            "Example: <code>-1001234567890 | https://t.me/+aBcD</code>\n\n"
+            "Link must start with <b>https://t.me/+</b>"
         )
 
     elif data == "admin_remove_channel":
-        if not db["channels"]: await q.answer("No channels!", show_alert=True); return
+        if not db["channels"]: await q.answer("No channels.", show_alert=True); return
         rows = [[InlineKeyboardButton(
-            f"🗑  {'📡' if ch.get('type','public')=='public' else '🔐'}  {ch.get('name','?')}",
-            callback_data=f"admin_del_ch_{i}")] for i,ch in enumerate(db["channels"])]
-        rows.append([InlineKeyboardButton("🔙  𝗕𝗮𝗰𝗸", callback_data="admin_channels")])
-        await edit("🗑  <b>𝗦𝗲𝗹𝗲𝗰𝘁 𝗖𝗵𝗮𝗻𝗻𝗲𝗹 𝘁𝗼 𝗥𝗲𝗺𝗼𝘃𝗲:</b>", InlineKeyboardMarkup(rows))
+            f"{ch.get('name','?')}  ·  {'Public' if ch.get('type','public')=='public' else 'Private'}",
+            callback_data=f"admin_del_ch_{i}", style="danger")] for i,ch in enumerate(db["channels"])]
+        rows.append([InlineKeyboardButton("𝗕𝗮𝗰𝗸", callback_data="admin_channels", style="primary")])
+        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\nSelect a channel to remove:",
+                   InlineKeyboardMarkup(rows))
 
     elif data.startswith("admin_del_ch_"):
         idx = int(data.split("_")[-1])
         if 0 <= idx < len(db["channels"]):
             name = db["channels"].pop(idx).get("name","?"); save_db(db)
-            await q.answer(f"✅ {name} removed!", show_alert=True)
+            await q.answer(f"{name} removed.", show_alert=True)
             await _admin_cb(update, context, "admin_channels")
 
     elif data == "admin_admins":
-        txt = "╔══════════════════════╗\n  🛡  <b>𝗔𝗱𝗺𝗶𝗻 𝗟𝗶𝘀𝘁</b>\n╚══════════════════════╝\n\n"
-        for aid in db["admins"]:
-            ud = db["users"].get(aid,{}); txt += f"  ◈  {ud.get('name','Unknown')}  ╌  <code>{aid}</code>\n"
-        if not db["admins"]: txt += "  𝙽𝚘 𝚊𝚍𝚖𝚒𝚗𝚜 𝚊𝚍𝚍𝚎𝚍."
+        txt = f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗟𝗜𝗦𝗧')}\n\n"
+        for i, aid in enumerate(db["admins"], 1):
+            ud = db["users"].get(aid,{})
+            txt += f"{i:02d}  {_esc(str(ud.get('name','Unknown')))}  ·  <code>{aid}</code>\n"
+        if not db["admins"]: txt += "No admins added."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("➕  𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻",    callback_data="admin_add_admin"),
-             InlineKeyboardButton("🗑  𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", callback_data="admin_remove_admin")],
-            [InlineKeyboardButton("🔙  𝗕𝗮𝗰𝗸",          callback_data="admin_back")],
+            [InlineKeyboardButton("𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻",    callback_data="admin_add_admin", style="primary"),
+             InlineKeyboardButton("𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", callback_data="admin_remove_admin", style="danger")],
+            [InlineKeyboardButton("𝗕𝗮𝗰𝗸",          callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_admin":
         context.user_data["admin_action"] = "add_admin"
-        await edit("🛡  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚘𝚏 𝚝𝚑𝚎 𝚗𝚎𝚠 𝚊𝚍𝚖𝚒𝚗:")
+        await edit(f"{_title('𝗔𝗗𝗗  𝗔𝗗𝗠𝗜𝗡')}\n\nSend the User ID of the new admin:")
 
     elif data == "admin_remove_admin":
-        if not db["admins"]: await q.answer("No admins!", show_alert=True); return
+        if not db["admins"]: await q.answer("No admins.", show_alert=True); return
         rows = [[InlineKeyboardButton(
-            f"🗑  {db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
-            callback_data=f"admin_del_adm_{aid}")] for aid in db["admins"]]
-        rows.append([InlineKeyboardButton("🔙  𝗕𝗮𝗰𝗸", callback_data="admin_admins")])
-        await edit("🗑  <b>𝗦𝗲𝗹𝗲𝗰𝘁 𝗔𝗱𝗺𝗶𝗻 𝘁𝗼 𝗥𝗲𝗺𝗼𝘃𝗲:</b>", InlineKeyboardMarkup(rows))
+            f"{db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
+            callback_data=f"admin_del_adm_{aid}", style="danger")] for aid in db["admins"]]
+        rows.append([InlineKeyboardButton("𝗕𝗮𝗰𝗸", callback_data="admin_admins", style="primary")])
+        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗔𝗗𝗠𝗜𝗡')}\n\nSelect an admin to remove:",
+                   InlineKeyboardMarkup(rows))
 
     elif data.startswith("admin_del_adm_"):
         aid = int(data.split("_")[-1])
         if aid in db["admins"]:
             db["admins"].remove(aid); save_db(db)
-            await q.answer("✅ Admin removed!", show_alert=True)
+            await q.answer("Admin removed.", show_alert=True)
             await _admin_cb(update, context, "admin_admins")
 
     elif data == "admin_ban":
         context.user_data["admin_action"] = "ban_user"
-        await edit("🚷  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚝𝚘 𝚋𝚊𝚗:")
+        await edit(f"{_title('𝗕𝗔𝗡  𝗨𝗦𝗘𝗥')}\n\nSend the User ID to ban:")
 
     elif data == "admin_unban":
         context.user_data["admin_action"] = "unban_user"
-        await edit("✅  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚝𝚘 𝚞𝚗𝚋𝚊𝚗:")
+        await edit(f"{_title('𝗨𝗡𝗕𝗔𝗡  𝗨𝗦𝗘𝗥')}\n\nSend the User ID to unban:")
 
     elif data == "admin_broadcast":
         context.user_data["admin_action"] = "broadcast"
         await edit(
-            "📣  <b>𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁</b>\n\n"
-            "𝚃𝚢𝚙𝚎 𝚢𝚘𝚞𝚛 𝚖𝚎𝚜𝚜𝚊𝚐𝚎. 𝚃𝚘 𝚊𝚍𝚍 𝚋𝚞𝚝𝚝𝚘𝚗𝚜:\n\n"
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧')}\n\n"
+            "Type your message. To add buttons:\n\n"
             "<code>Message text\nButton Label|https://link.com</code>"
         )
 
@@ -1422,100 +1349,107 @@ async def _process_admin_input(update, context, action, text):
                 link = f"https://t.me/{chat.username}" if chat.username else f"https://t.me/c/{str(chat.id).lstrip('-100')}"
                 ch   = {"id":chat.id,"name":chat.title or str(chat.id),"type":"public","link":link,"username":f"@{chat.username}" if chat.username else ""}
                 if chat.id in [c["id"] for c in db["channels"]]:
-                    await _reply_text(update.message, "⚠️  𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝚊𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
+                    await _reply_text(update.message, "Channel already in list!")
                 else:
                     db["channels"].append(ch); save_db(db)
-                    await _reply_html(update.message, f"✅  <b>{chat.title}</b> 𝚊𝚍𝚍𝚎𝚍!\n{_premium_emoji('📋', 'PREMIUM_EMOJI_CLIPBOARD_ID')}  𝗜𝗗  ╌  <code>{chat.id}</code>\n🔗  {link}")
-            except: await _reply_html(update.message, "❌  𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝚗𝚘𝚝 𝚏𝚘𝚞𝚗𝚍. 𝙼𝚊𝚔𝚎 𝚜𝚞𝚛𝚎 𝚋𝚘𝚝 𝚒𝚜 𝚊𝚗 𝙰𝚍𝚖𝚒𝚗.")
+                    await _reply_html(update.message, f"✓  <b>{_esc(str(chat.title))}</b> added!\n𝗜𝗗  ·  <code>{chat.id}</code>\nLink  ·  {link}")
+            except: await _reply_html(update.message, "✕  Channel not found. Make sure bot is an Admin.")
         elif "|" in raw:
             p = [x.strip() for x in raw.split("|",1)]
             try:
                 ch_id=int(p[0]); lnk=p[1]
-                if not lnk.startswith("https://t.me/"): await _reply_text(update.message, "❌  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝚕𝚒𝚗𝚔 𝚏𝚘𝚛𝚖𝚊𝚝."); return
+                if not lnk.startswith("https://t.me/"): await _reply_text(update.message, "✕  Invalid link format."); return
                 name=str(ch_id)
                 try:
                     chat=await context.bot.get_chat(ch_id); name=chat.title or name
                 except: pass
-                if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "⚠️  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
+                if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "Already in list!")
                 else:
                     db["channels"].append({"id":ch_id,"name":name,"type":"public","link":lnk,"username":""}); save_db(db)
-                    await _reply_html(update.message, f"✅  <b>{name}</b> 𝚊𝚍𝚍𝚎𝚍!\n{_premium_emoji('📋', 'PREMIUM_EMOJI_CLIPBOARD_ID')}  𝗜𝗗  ╌  <code>{ch_id}</code>\n🔗  {lnk}")
-            except ValueError: await _reply_text(update.message, "❌  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝙸𝙳.")
-        else: await _reply_html(update.message, "❌  𝚄𝚜𝚎: <code>@username</code>  𝚘𝚛  <code>ID | LINK</code>")
+                    await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> added!\n𝗜𝗗  ·  <code>{ch_id}</code>\nLink  ·  {lnk}")
+            except ValueError: await _reply_text(update.message, "✕  Invalid Channel ID.")
+        else: await _reply_html(update.message, "✕  Use: <code>@username</code>  or  <code>ID | LINK</code>")
 
     elif action == "add_private_channel":
         raw = text.strip()
-        if "|" not in raw: await _reply_html(update.message, "❌  𝚄𝚜𝚎: <code>CHANNEL_ID | INVITATION_LINK</code>"); return
+        if "|" not in raw: await _reply_html(update.message, "✕  Use: <code>CHANNEL_ID | INVITATION_LINK</code>"); return
         p = [x.strip() for x in raw.split("|",1)]
         try:
             ch_id=int(p[0]); inv=p[1]
             if not (inv.startswith("https://t.me/+") or inv.startswith("https://t.me/joinchat/")):
-                await _reply_text(update.message, "❌  𝙻𝚒𝚗𝚔 𝚖𝚞𝚜𝚝 𝚜𝚝𝚊𝚛𝚝 𝚠𝚒𝚝𝚑 https://t.me/+"); return
+                await _reply_text(update.message, "✕  Link must start with https://t.me/+"); return
             name=str(ch_id)
             try:
                 chat=await context.bot.get_chat(ch_id); name=chat.title or name
             except: pass
-            if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "⚠️  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
+            if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "Already in list!")
             else:
                 db["channels"].append({"id":ch_id,"name":name,"type":"private","link":inv,"username":""}); save_db(db)
-                await _reply_html(update.message, f"✅  <b>{name}</b> 𝚊𝚍𝚍𝚎𝚍!\n{_premium_emoji('📋', 'PREMIUM_EMOJI_CLIPBOARD_ID')}  𝗜𝗗  ╌  <code>{ch_id}</code>\n🔗  {inv}")
-        except ValueError: await _reply_text(update.message, "❌  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝙸𝙳.")
+                await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> added!\n𝗜𝗗  ·  <code>{ch_id}</code>\nLink  ·  {inv}")
+        except ValueError: await _reply_text(update.message, "✕  Invalid Channel ID.")
 
     elif action == "add_admin":
         try:
             aid=int(text.strip())
-            if aid==OWNER_ID: await _reply_text(update.message, "⚠️  𝙾𝚠𝚗𝚎𝚛 𝚊𝚕𝚛𝚎𝚊𝚍𝚢 𝚑𝚊𝚜 𝚑𝚒𝚐𝚑𝚎𝚜𝚝 𝚊𝚞𝚝𝚑𝚘𝚛𝚒𝚝𝚢!")
-            elif aid in db["admins"]: await _reply_text(update.message, "⚠️  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗!")
+            if aid==OWNER_ID: await _reply_text(update.message, "Owner already has highest authority!")
+            elif aid in db["admins"]: await _reply_text(update.message, "Already an admin!")
             else:
                 db["admins"].append(aid); save_db(db)
-                await _reply_html(update.message, f"✅  𝙸𝙳 <code>{aid}</code> 𝚒𝚜 𝚗𝚘𝚠 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗!")
-        except ValueError: await _reply_text(update.message, "❌  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
+                await _reply_html(update.message, f"✓  ID <code>{aid}</code> is now an admin!")
+        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
 
     elif action == "ban_user":
         try:
             bid=int(text.strip())
-            if bid==OWNER_ID: await _reply_text(update.message, "❌  𝙾𝚠𝚗𝚎𝚛 𝚌𝚊𝚗𝚗𝚘𝚝 𝚋𝚎 𝚋𝚊𝚗𝚗𝚎𝚍!")
+            if bid==OWNER_ID: await _reply_text(update.message, "✕  Owner cannot be banned!")
             else:
                 if bid not in db["users"]: db["users"][bid]={"username":"","name":"Unknown","joined":"","banned":True,"private_acked":[]}
                 else: db["users"][bid]["banned"]=True
-                save_db(db); await _reply_html(update.message, f"✅  𝙸𝙳 <code>{bid}</code> 𝚋𝚊𝚗𝚗𝚎𝚍!")
-        except ValueError: await _reply_text(update.message, "❌  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
+                save_db(db); await _reply_html(update.message, f"✓  ID <code>{bid}</code> banned!")
+        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
 
     elif action == "unban_user":
         try:
             uid=int(text.strip())
             if uid in db["users"]:
                 db["users"][uid]["banned"]=False; save_db(db)
-                await _reply_html(update.message, f"✅  𝙸𝙳 <code>{uid}</code> 𝚞𝚗𝚋𝚊𝚗𝚗𝚎𝚍!")
-            else: await _reply_text(update.message, "⚠️  𝙸𝙳 𝚗𝚘𝚝 𝚒𝚗 𝚍𝚊𝚝𝚊𝚋𝚊𝚜𝚎.")
-        except ValueError: await _reply_text(update.message, "❌  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
+                await _reply_html(update.message, f"✓  ID <code>{uid}</code> unbanned!")
+            else: await _reply_text(update.message, "ID not in database.")
+        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
 
     elif action == "broadcast":
         lines=text.strip().split("\n"); msg_lines=[]; btn_rows=[]
         for line in lines:
             if "|" in line:
                 p=line.split("|",1)
-                if p[1].strip().startswith("http"): btn_rows.append([InlineKeyboardButton(p[0].strip(), url=p[1].strip())]); continue
+                if p[1].strip().startswith("http"): btn_rows.append([InlineKeyboardButton(p[0].strip(), url=p[1].strip(), style="primary")]); continue
             msg_lines.append(line)
         btxt="\n".join(msg_lines).strip(); markup=InlineKeyboardMarkup(btn_rows) if btn_rows else None
-        total=len(db["users"]); ok=fail=0
-        prog=await _reply_text(update.message, f"📣  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝𝚒𝚗𝚐...  0/{total}")
+        total=len(db["users"]); ok=fail=0; last_edit=0.0
+        prog=await _reply_html(update.message, f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧')}\n\nSending  ·  0/{total}")
         for uid in list(db["users"].keys()):
             try: await context.bot.send_message(uid,btxt,reply_markup=markup); ok+=1
             except: fail+=1
             await asyncio.sleep(0.05)  # ~20 sends/s to stay under global rate limit
-            if (ok+fail)%20==0 or (ok+fail)==total:
-                await safe_edit(prog, f"📣  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝𝚒𝚗𝚐...\n✅ {ok}  ❌ {fail}  /  {total}")
+            if ((ok+fail)%20==0 or (ok+fail)==total) and time.monotonic() - last_edit >= 1.0:
+                last_edit = time.monotonic()
+                pct = int((ok+fail) * 100 / total) if total else 100
+                await safe_edit(prog, _progress_text(
+                    "𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧",
+            f"✓  Sent    ·  <b>{ok}</b>\n✕  Failed  ·  <b>{fail}</b>\n◆  Total   ·  <b>{total}</b>",
+                    1 if (ok+fail) < total else 3, pct),
+                    wait_on_429=False, parse_mode=ParseMode.HTML)
         await safe_edit(
             prog,
-            "╔══════════════════════╗\n  📣  <b>𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁 𝗖𝗼𝗺𝗽𝗹𝗲𝘁𝗲!</b>\n╚══════════════════════╝\n\n"
-            f"✅  𝚂𝚎𝚗𝚝    ╌  <b>{ok}</b>\n❌  𝙵𝚊𝚒𝚕𝚎𝚍  ╌  <b>{fail}</b>\n👥  𝚃𝚘𝚝𝚊𝚕   ╌  <b>{total}</b>",
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘')}\n\n"
+            f"✓  Sent    ·  <b>{ok}</b>\n✕  Failed  ·  <b>{fail}</b>\n◆  Total   ·  <b>{total}</b>",
             parse_mode=ParseMode.HTML)
 
 # ══════════════════════════════════════════════════════
 #   MAIN
 # ══════════════════════════════════════════════════════
 def main():
+    _ensure_banner_assets()
     check_node_js()
     Thread(target=run_flask, daemon=True).start()
     logger.info("Flask keep-alive started.")

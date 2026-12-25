@@ -42,7 +42,7 @@ if [ -f "$DIR/.env" ] && [ -f "$DIR/database.pkl" ]; then
   echo ""
 fi
 
-# .env na thakle .env.example theke shuru (emoji/button default shoho)
+# .env na thakle .env.example theke shuru
 if [ ! -f "$DIR/.env" ]; then
   if [ -f "$DIR/.env.example" ]; then
     cp "$DIR/.env.example" "$DIR/.env"
