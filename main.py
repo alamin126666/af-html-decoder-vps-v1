@@ -1025,7 +1025,12 @@ def decode_habib_v2(html: str) -> str:
         out[k] = val
         cur_a = (cur_a * 3 + s_c) & 255
         cur_b = (cur_b + 19) & 255
-    return _require_html(bytes(out).decode('utf-8', errors='strict'), "HABIB V2")
+    text = bytes(out).decode('utf-8', errors='strict')
+    # HABIB-wrapped pages often carry inner encoded layers (Byte-XOR
+    # script/style stubs, eval/atob, ...). Unwrap them so the result is
+    # fully decoded, not just the outer HABIB layer.
+    text = _unwrap_inner_layers(text)
+    return _require_html(text, "HABIB V2")
 
 # ── Shadow VM ──────────────────────────────────────────
 def detect_shadow_vm(html: str) -> bool:
@@ -1102,26 +1107,71 @@ def _decode_xor_block(code: str):
     sink = 'style' if re.search(r"createElement\(\s*['\"]style['\"]\s*\)", code) else 'script'
     return text, sink
 
+def _is_byte_xor_stub(body: str) -> bool:
+    # Precise stub signature: _k/_s/_b byte array plus the rolling-XOR
+    # decode loop / sink. Plain app JS that merely has _k/_s/_b variables
+    # must never be rewritten.
+    return bool(
+        re.search(r'\b_k\s*=\s*\d+', body)
+        and re.search(r'\b_s\s*=\s*\d+', body)
+        and re.search(r'\b_b\s*=\s*\[[\d,\s]{50,}\]', body)
+        and re.search(r'Uint8Array\s*\(\s*_b\.length\s*\)', body)
+        and re.search(r'_b\s*\[\s*\w+\s*\]\s*\^\s*_k', body)
+        and re.search(r'TextDecoder|createElement\(\s*[\'"]style[\'"]\s*\)|\(\s*0\s*,\s*eval\s*\)', body))
+
 def decode_byte_xor(html: str) -> str:
-    count = 0
-    def repl(m):
-        nonlocal count
-        attrs, body = m.group(1), m.group(2)
-        if not (re.search(r'\b_k\s*=\s*\d+', body) and re.search(r'\b_b\s*=\s*\[[\d,\s]{50,}\]', body)):
-            return m.group(0)
-        try:
-            text, sink = _decode_xor_block(body)
-        except Exception:
-            return m.group(0)
-        count += 1
-        if sink == 'style':
-            return "<style>\n" + text + "\n</style>"
-        return f"<script{attrs}>\n" + re.sub(r'</(script)', r'<\\/\1', text, flags=re.I) + "\n</script>"
-    out = _SCRIPT_RX.sub(repl, html)
-    if count:
+    # Multi-pass: a decoded layer can itself be another Byte-XOR stub
+    # (e.g. HABIB output -> script stub -> style stub -> CSS).
+    total = 0
+    out = html
+    for _pass in range(10):
+        count = 0
+        def repl(m):
+            nonlocal count
+            attrs, body = m.group(1), m.group(2)
+            if re.search(r'\bsrc\s*=', attrs, re.I) or not _is_byte_xor_stub(body):
+                return m.group(0)
+            try:
+                text, sink = _decode_xor_block(body)
+            except Exception:
+                return m.group(0)
+            count += 1
+            if sink == 'style':
+                return "<style>\n" + re.sub(r'</(style)', r'<\\/\1', text, flags=re.I) + "\n</style>"
+            return f"<script{attrs}>\n" + re.sub(r'</(script)', r'<\\/\1', text, flags=re.I) + "\n</script>"
+        out = _SCRIPT_RX.sub(repl, out)
+        total += count
+        if not count:
+            break
+    if total:
         return _require_html(out, "Byte XOR Rolling")
-    text, _sink = _decode_xor_block(html)
-    return _require_html(text, "Byte XOR Rolling")
+    if _is_byte_xor_stub(html) and not re.search(r'<(?:!doctype\s+html|html\b)', html, re.I):
+        text, _sink = _decode_xor_block(html)
+        return _require_html(text, "Byte XOR Rolling")
+    raise ValueError("Byte XOR stub not found")
+
+def _unwrap_inner_layers(text: str) -> str:
+    """Recursively unwrap precise inner encoded layers left inside a
+    decoded page (Byte-XOR stubs, eval/atob, BD AKASH, unescape-write).
+    Each unwrapper only fires on its exact stub signature, so plain
+    HTML/JS passes through untouched."""
+    for _pass in range(10):
+        changed = False
+        for detect, decode in ((detect_byte_xor, decode_byte_xor),
+                               (detect_eval_atob, decode_eval_atob),
+                               (detect_rev_b64, decode_rev_b64),
+                               (detect_unescape_write, decode_unescape_write)):
+            try:
+                if detect(text):
+                    new = decode(text)
+                    if new != text:
+                        text = new
+                        changed = True
+            except Exception:
+                continue
+        if not changed:
+            break
+    return text
 
 # ── XOR + Base64 loader (K/D) ──────────────────────────
 def detect_xor_b64(html: str) -> bool:
