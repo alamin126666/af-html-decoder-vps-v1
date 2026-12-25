@@ -6,7 +6,7 @@
 
 ## নতুন clean design
 
-- Emoji ছাড়া clean typography design, সব screen-এ একই style
+- রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
 - Welcome আর Force Join screen-এ সবসময় animation চলা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)

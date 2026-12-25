@@ -25,17 +25,42 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-# Clean UI: no emoji, no premium emoji. Typography + thin rules + colored
-# Telegram button styles only (primary=blue, success=green, danger=red).
+# Symbol-rich UI: Unicode symbols only (no colored emoji, no premium emoji).
+# Font system: titles/labels in mathematical bold sans, greetings in script,
+# technical/body lines in monospace, section headers bold sans, styled digits.
+# Colored Telegram button styles: primary=blue, success=green, danger=red.
 _BUTTON_STYLES = {"primary", "success", "danger"}
-RULE = "─" * 20
+RULE = "━" * 22
+
+def _styled(text, upper, lower, digits=None):
+    out = []
+    for ch in str(text):
+        if "A" <= ch <= "Z": out.append(chr(upper + ord(ch) - 65))
+        elif "a" <= ch <= "z": out.append(chr(lower + ord(ch) - 97))
+        elif digits and ch.isdigit(): out.append(chr(digits + int(ch)))
+        else: out.append(ch)
+    return "".join(out)
+
+def _bold_sans(text):
+    return _styled(text, 0x1D5D4, 0x1D5EE, 0x1D7EC)
+
+def _mono(text):
+    return _styled(text, 0x1D670, 0x1D68A, 0x1D7F6)
+
+def _digits(text):
+    return _styled(text, 65, 97, 0x1D7CE)
 
 def _button_style(setting, fallback="primary"):
     value = os.environ.get(setting, fallback).strip().lower()
     return value if value in _BUTTON_STYLES else fallback
 
-def _title(text):
-    return f"{RULE}\n<b>{text}</b>\n{RULE}"
+def _title(text, symbol="⟡"):
+    return (f"╔{'═' * 22}╗\n"
+            f"   {symbol}  <b>{text}</b>  {symbol}\n"
+            f"╚{'═' * 22}╝")
+
+def _section(text, symbol="⬢"):
+    return f"{symbol}  <b>{text}</b>"
 
 def _bar(pct):
     pct = max(0, min(100, int(pct)))
@@ -43,11 +68,13 @@ def _bar(pct):
     return "▰" * filled + "▱" * (10 - filled)
 
 def _progress_text(engine, steps, cur, pct):
-    lines = [_title(engine), "", f"{_bar(pct)}  {int(pct)}%", ""]
+    lines = [_title(engine, "⟁"), "",
+             f"⟁  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
     for i, label in enumerate(steps):
         mark = "✓" if i < cur else ("●" if i == cur else "○")
-        suffix = "..." if i == cur else ""
-        lines.append(f"{mark}  {label}{suffix}")
+        suffix = "…" if i == cur else ""
+        lines.append(f"{mark}  {_mono(label)}{suffix}")
+    lines += ["", RULE]
     return "\n".join(lines)
 
 async def _reply_html(message, text, **kwargs):
@@ -234,39 +261,39 @@ def check_node_js():
 def channels_inline_kb(missing):
     rows = []
     for ch in missing:
-        label = ch.get("name", "Channel")
+        label = f"◈  {ch.get('name', 'Channel')}"
         rows.append([InlineKeyboardButton(label, url=ch.get("link", ""), style="primary")])
     return InlineKeyboardMarkup(rows)
 
 def joined_reply_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button("𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "success")]],
+        [[_menu_button("✓  𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "success")]],
         resize_keyboard=True, one_time_keyboard=True
     )
 
 def main_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button("𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "primary"),
-          _menu_button("𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "success")]],
+        [[_menu_button("⟁  𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "primary"),
+          _menu_button("⌘  𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "success")]],
         resize_keyboard=True,
     )
 
 def welcome_text(first_name):
     return (
         f"{_title('𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥')}\n\n"
-        f"Welcome, <b>{_esc(str(first_name or ''))}</b>\n\n"
-        "Send any encrypted <b>.html</b> file,\n"
-        "I will decode it instantly.\n\n"
-        "<b>𝗘𝗡𝗚𝗜𝗡𝗘𝗦</b>\n"
-        "01  phpkobo      ·  auto-detect\n"
-        "02  HB ENC V1    ·  auto-detect\n"
-        "03  SAMRAT MC    ·  auto-detect\n"
-        "04  BASE 777     ·  auto-detect\n"
-        "05  TMS CYBER    ·  auto-detect\n"
-        "06  RDX v7.1     ·  auto-detect\n"
-        "07  Server       ·  standard\n\n"
+        f"◆  𝒲𝑒𝓁𝒸𝑜𝓂𝑒, <b>{_esc(str(first_name or ''))}</b>\n\n"
+        "𝚂𝚎𝚗𝚍 𝚊𝚗𝚢 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎,\n"
+        "𝙸 𝚠𝚒𝚕𝚕 𝚍𝚎𝚌𝚘𝚍𝚎 𝚒𝚝 𝚒𝚗𝚜𝚝𝚊𝚗𝚝𝚕𝚢.\n\n"
+        f"{_section('𝗘𝗡𝗚𝗜𝗡𝗘𝗦')}\n"
+        "◈  <b>phpkobo</b>      ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>HB ENC V1</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>SAMRAT MC</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>BASE 777</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>TMS CYBER</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>RDX v7.1</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
+        "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n\n"
         f"{RULE}\n"
-        "Use the menu below to start"
+        "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
 
 async def send_welcome(bot, chat_id, first_name):
@@ -275,33 +302,31 @@ async def send_welcome(bot, chat_id, first_name):
 
 def join_text(missing, note=None):
     n = len(missing)
-    head = note or "Join the channel(s) below to use this bot."
+    head = note or "𝙹𝚘𝚒𝚗 𝚝𝚑𝚎 𝚌𝚑𝚊𝚗𝚗𝚎𝚕(𝚜) 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚞𝚜𝚎 𝚝𝚑𝚒𝚜 𝚋𝚘𝚝."
     return (
-        f"{_title('𝗝𝗢𝗜𝗡  𝗢𝗨𝗥  𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦')}\n\n"
-        f"{head}\n\n"
-        f"Channels to join  ·  <b>{n}</b>\n\n"
-        "Tap a channel to join, then press\n"
-        "the button below to continue."
+        f"{_title('𝗝𝗢𝗜𝗡  𝗢𝗨𝗥  𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦', '⛨')}\n\n"
+        f"◆  {head}\n\n"
+        f"⬢  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀 𝘁𝗼 𝗷𝗼𝗶𝗻  ╌  <b>{_digits(n)}</b>\n\n"
+        "➤  𝚃𝚊𝚙 𝚊 𝚌𝚑𝚊𝚗𝚗𝚎𝚕 𝚝𝚘 𝚓𝚘𝚒𝚗, 𝚝𝚑𝚎𝚗 𝚙𝚛𝚎𝚜𝚜\n"
+        "✓  𝚝𝚑𝚎 𝚋𝚞𝚝𝚝𝚘𝚗 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚌𝚘𝚗𝚝𝚒𝚗𝚞𝚎."
     )
 
 async def send_force_join(bot, chat_id, missing, note=None):
     await _send_banner(bot, chat_id, "join", join_text(missing, note),
                        reply_markup=channels_inline_kb(missing))
-    await bot.send_message(chat_id, "After joining, press below to continue.",
+    await bot.send_message(chat_id, "➤  𝙰𝚏𝚝𝚎𝚛 𝚓𝚘𝚒𝚗𝚒𝚗𝚐, 𝚙𝚛𝚎𝚜𝚜 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚌𝚘𝚗𝚝𝚒𝚗𝚞𝚎.",
                            reply_markup=joined_reply_kb())
 
 def ban_text(uid):
     return (
-        f"{_title('𝗔𝗖𝗖𝗘𝗦𝗦  𝗗𝗘𝗡𝗜𝗘𝗗')}\n\n"
-        "You have been <b>banned</b> from this bot.\n\n"
-        f"Your ID  ·  <code>{uid}</code>\n"
-        f"Owner    ·  @{_esc(OWNER_USERNAME)}\n\n"
-        "Contact the Owner with your ID."
+        f"{_title('𝗔𝗖𝗖𝗘𝗦𝗦  𝗗𝗘𝗡𝗜𝗘𝗗', '⛨')}\n\n"
+        "✕  𝚈𝚘𝚞 𝚑𝚊𝚟𝚎 𝚋𝚎𝚎𝚗 <b>banned</b> 𝚏𝚛𝚘𝚖 𝚝𝚑𝚒𝚜 𝚋𝚘𝚝.\n\n"
+        f"◈  𝗬𝗼𝘂𝗿 𝗜𝗗  ╌  <code>{uid}</code>\n"
+        f"♛  𝗢𝘄𝗻𝗲𝗿    ╌  @{_esc(OWNER_USERNAME)}\n\n"
+        f"{RULE}\n"
+        "➤  𝙲𝚘𝚗𝚝𝚊𝚌𝚝 𝚝𝚑𝚎 𝙾𝚠𝚗𝚎𝚛 𝚠𝚒𝚝𝚑 𝚢𝚘𝚞𝚛 𝙸𝙳."
     )
 
-# ══════════════════════════════════════════════════════
-#   BROWSER RENDERER  (Server Engine)
-# ══════════════════════════════════════════════════════
 async def render_html(path):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-setuid-sandbox"])
@@ -800,12 +825,13 @@ async def _decode_start(update, context):
 
     context.user_data["waiting_for_html"] = True
     await _reply_html(update.message,
-        f"{_title('𝗦𝗘𝗡𝗗  𝗬𝗢𝗨𝗥  𝗙𝗜𝗟𝗘')}\n\n"
-        "Send your encrypted <b>.html</b> file.\n\n"
-        "Supported  ·  <b>.html</b>  ·  <b>.htm</b>\n\n"
+        f"{_title('𝗦𝗘𝗡𝗗  𝗬𝗢𝗨𝗥  𝗙𝗜𝗟𝗘', '⧉')}\n\n"
+        "➤  𝚂𝚎𝚗𝚍 𝚢𝚘𝚞𝚛 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎.\n\n"
+        "◈  𝗦𝘂𝗽𝗽𝗼𝗿𝘁𝗲𝗱  ╌  <b>.html</b>  ·  <b>.htm</b>\n\n"
         f"{RULE}\n"
-        "Auto-detects  ·  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
-        "BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server"
+        f"{_section('𝗔𝗨𝗧𝗢-𝗗𝗘𝗧𝗘𝗖𝗧𝗦')}\n"
+        "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
+        "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server"
     )
 
 _PK_STEPS = ["Detect encryption type", "Decrypt bytes",
@@ -1017,9 +1043,9 @@ async def _do_decode(update, context, doc, fname):
                 await update.message.reply_photo(
                     photo=io.BytesIO(screenshot),
                     caption=(
-                        f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧')}\n\n"
-                        f"Method  ·  <b>{_esc(method)}</b>\n"
-                        "Decoded file below"
+                        f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
+                        f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                        "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚋𝚎𝚕𝚘𝚠"
                     ),
                     parse_mode=ParseMode.HTML,
                 )
@@ -1028,10 +1054,12 @@ async def _do_decode(update, context, doc, fname):
                 await update.message.reply_document(
                     document=f, filename=out_name,
                     caption=(
-                        f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟')}\n\n"
-                        f"File    ·  <code>{_esc(out_name)}</code>\n"
-                        f"Method  ·  <b>{_esc(method)}</b>\n"
-                        f"Time    ·  <b>{elapsed:.1f}s</b>"
+                        f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
+                        f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
+                        f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                        f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
+                        f"{RULE}\n"
+                        "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢"
                     ),
                     parse_mode=ParseMode.HTML,
                 )
@@ -1042,8 +1070,9 @@ async def _do_decode(update, context, doc, fname):
         logger.error(f"Decode error: {e}")
         await safe_edit(
             msg,
-            f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗')}\n\n"
-            f"<code>{_esc(str(e))}</code>",
+            f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗', '✕')}\n\n"
+            f"✕  <code>{_esc(str(e))}</code>\n\n"
+            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚏𝚒𝚕𝚎.",
             parse_mode=ParseMode.HTML)
 
 # ══════════════════════════════════════════════════════
@@ -1051,24 +1080,24 @@ async def _do_decode(update, context, doc, fname):
 # ══════════════════════════════════════════════════════
 async def _dev_info(update, context):
     txt = (
-        f"{_title('𝗗𝗘𝗩𝗘𝗟𝗢𝗣𝗘𝗥  𝗣𝗥𝗢𝗙𝗜𝗟𝗘')}\n\n"
-        "Name    ·  <b>BD ALAMIN</b>\n\n"
-        "Dream   ·  Hacking  ·  Trading  ·  Money\n\n"
-        "Work    ·  Not Anything\n\n"
+        f"{_title('𝗗𝗘𝗩𝗘𝗟𝗢𝗣𝗘𝗥  𝗣𝗥𝗢𝗙𝗜𝗟𝗘', '⌘')}\n\n"
+        "♛  𝗡𝗮𝗺𝗲    ╌  <b>BD ALAMIN</b>\n\n"
+        "✦  𝗗𝗿𝗲𝗮𝗺   ╌  𝙷𝚊𝚌𝚔𝚒𝚗𝚐  ·  𝚃𝚛𝚊𝚍𝚒𝚗𝚐  ·  𝙼𝚘𝚗𝚎𝚢\n\n"
+        "⬢  𝗪𝗼𝗿𝗸    ╌  𝙽𝚘𝚝 𝙰𝚗𝚢𝚝𝚑𝚒𝚗𝚐\n\n"
         f"{RULE}\n"
-        "<b>𝗕𝗢𝗧  𝗜𝗡𝗙𝗢</b>\n\n"
-        "01  phpkobo      ·  engine\n"
-        "02  HB ENC V1    ·  engine\n"
-        "03  SAMRAT MC    ·  engine\n"
-        "04  BASE 777     ·  engine\n"
-        "05  TMS CYBER    ·  engine\n"
-        "06  RDX v7.1     ·  engine\n"
-        "07  Server       ·  engine\n\n"
+        f"{_section('𝗕𝗢𝗧  𝗜𝗡𝗙𝗢')}\n"
+        "◈  phpkobo      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  HB ENC V1    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  SAMRAT MC    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  BASE 777     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  TMS CYBER    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  RDX v7.1     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
         f"{RULE}\n"
-        "Thanks for visiting."
+        "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
     kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("𝗖𝗼𝗻𝘁𝗮𝗰𝘁 𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿",
+        InlineKeyboardButton("➤  𝗖𝗼𝗻𝘁𝗮𝗰𝘁 𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿",
                              url=f"https://t.me/{OWNER_USERNAME}",
                              style="primary")
     ]])
@@ -1078,49 +1107,51 @@ async def _bot_status(update, context):
     pub  = sum(1 for c in db["channels"] if c.get("type","public") == "public")
     priv = sum(1 for c in db["channels"] if c.get("type") == "private")
     txt  = (
-        f"{_title('𝗕𝗢𝗧  𝗦𝗧𝗔𝗧𝗜𝗦𝗧𝗜𝗖𝗦')}\n\n"
-        f"Total Users    ·  <b>{len(db['users'])}</b>\n"
-        f"Decodes Done   ·  <b>{db['stats'].get('total_decodes',0)}</b>\n\n"
+        f"{_title('𝗕𝗢𝗧  𝗦𝗧𝗔𝗧𝗜𝗦𝗧𝗜𝗖𝗦', '⍟')}\n\n"
+        f"◆  𝗧𝗼𝘁𝗮𝗹 𝗨𝘀𝗲𝗿𝘀    ╌  <b>{_digits(len(db['users']))}</b>\n"
+        f"✦  𝗗𝗲𝗰𝗼𝗱𝗲𝘀 𝗗𝗼𝗻𝗲   ╌  <b>{_digits(db['stats'].get('total_decodes',0))}</b>\n\n"
         f"{RULE}\n"
-        "<b>𝗘𝗡𝗚𝗜𝗡𝗘  𝗕𝗥𝗘𝗔𝗞𝗗𝗢𝗪𝗡</b>\n\n"
-        f"01  phpkobo    ·  <b>{db['stats'].get('phpkobo',0)}</b>\n"
-        f"02  HB ENC V1  ·  <b>{db['stats'].get('custom',0)}</b>\n"
-        f"03  SAMRAT MC  ·  <b>{db['stats'].get('samrat_mc',0)}</b>\n"
-        f"04  BASE 777   ·  <b>{db['stats'].get('base_777',0)}</b>\n"
-        f"05  TMS CYBER  ·  <b>{db['stats'].get('tms_cyber',0)}</b>\n"
-        f"06  RDX v7.1   ·  <b>{db['stats'].get('rdx',0)}</b>\n"
-        f"07  Server     ·  <b>{db['stats'].get('server',0)}</b>\n\n"
+        f"{_section('𝗘𝗡𝗚𝗜𝗡𝗘  𝗕𝗥𝗘𝗔𝗞𝗗𝗢𝗪𝗡')}\n"
+        f"◈  𝟎𝟏  phpkobo    ╌  <b>{_digits(db['stats'].get('phpkobo',0))}</b>\n"
+        f"◈  𝟎𝟐  HB ENC V1  ╌  <b>{_digits(db['stats'].get('custom',0))}</b>\n"
+        f"◈  𝟎𝟑  SAMRAT MC  ╌  <b>{_digits(db['stats'].get('samrat_mc',0))}</b>\n"
+        f"◈  𝟎𝟒  BASE 777   ╌  <b>{_digits(db['stats'].get('base_777',0))}</b>\n"
+        f"◈  𝟎𝟓  TMS CYBER  ╌  <b>{_digits(db['stats'].get('tms_cyber',0))}</b>\n"
+        f"◈  𝟎𝟔  RDX v7.1   ╌  <b>{_digits(db['stats'].get('rdx',0))}</b>\n"
+        f"◈  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n\n"
         f"{RULE}\n"
-        f"Public Channels   ·  <b>{pub}</b>\n"
-        f"Private Channels  ·  <b>{priv}</b>\n\n"
+        f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
+        f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"
         f"{RULE}\n"
-        "Free for everyone."
+        "✦  𝙵𝚛𝚎𝚎 𝚏𝚘𝚛 𝚎𝚟𝚎𝚛𝚢𝚘𝚗𝚎."
     )
     await _reply_html(update.message, txt)
 
 def _panel_text():
     pub  = sum(1 for c in db["channels"] if c.get("type","public") == "public")
     priv = sum(1 for c in db["channels"] if c.get("type") == "private")
-    st   = "●  Online" if bot_active() else "○  Offline"
+    st   = "●  𝗢𝗻𝗹𝗶𝗻𝗲" if bot_active() else "○  𝗢𝗳𝗳𝗹𝗶𝗻𝗲"
     return (
-        f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗣𝗔𝗡𝗘𝗟')}\n\n"
-        f"Status    ·  <b>{st}</b>\n"
-        f"Users     ·  <b>{len(db['users'])}</b>\n"
-        f"Public    ·  <b>{pub}</b>\n"
-        f"Private   ·  <b>{priv}</b>\n"
-        f"Admins    ·  <b>{len(db['admins'])}</b>\n"
-        f"Decodes   ·  <b>{db['stats'].get('total_decodes',0)}</b>"
+        f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗣𝗔𝗡𝗘𝗟', '♛')}\n\n"
+        f"⟡  𝗦𝘁𝗮𝘁𝘂𝘀    ╌  <b>{st}</b>\n"
+        f"◆  𝗨𝘀𝗲𝗿𝘀     ╌  <b>{_digits(len(db['users']))}</b>\n"
+        f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰    ╌  <b>{_digits(pub)}</b>\n"
+        f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲   ╌  <b>{_digits(priv)}</b>\n"
+        f"♛  𝗔𝗱𝗺𝗶𝗻𝘀    ╌  <b>{_digits(len(db['admins']))}</b>\n"
+        f"✦  𝗗𝗲𝗰𝗼𝗱𝗲𝘀   ╌  <b>{_digits(db['stats'].get('total_decodes',0))}</b>\n"
+        f"{RULE}\n"
+        "➤  𝚂𝚎𝚕𝚎𝚌𝚝 𝚊𝚗 𝚘𝚙𝚝𝚒𝚘𝚗 𝚋𝚎𝚕𝚘𝚠"
     )
 
 def _panel_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels", style="primary"),
-         InlineKeyboardButton("𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins", style="primary")],
-        [InlineKeyboardButton("𝗕𝗮𝗻",         callback_data="admin_ban", style="danger"),
-         InlineKeyboardButton("𝗨𝗻𝗯𝗮𝗻",       callback_data="admin_unban", style="success")],
-        [InlineKeyboardButton("𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁",  callback_data="admin_broadcast", style="primary"),
-         InlineKeyboardButton("𝗗𝗕 𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success")],
-        [InlineKeyboardButton("𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗙𝗙" if bot_active() else "𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗡",
+        [InlineKeyboardButton("⟁  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels", style="primary"),
+         InlineKeyboardButton("♛  𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins", style="primary")],
+        [InlineKeyboardButton("✕  𝗕𝗮𝗻",         callback_data="admin_ban", style="danger"),
+         InlineKeyboardButton("✓  𝗨𝗻𝗯𝗮𝗻",       callback_data="admin_unban", style="success")],
+        [InlineKeyboardButton("➤  𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁",  callback_data="admin_broadcast", style="primary"),
+         InlineKeyboardButton("⧉  𝗗𝗕 𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success")],
+        [InlineKeyboardButton("○  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗙𝗙" if bot_active() else "●  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗡",
                               callback_data="admin_toggle_bot",
                               style="danger" if bot_active() else "success")],
     ])
@@ -1135,7 +1166,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     register_user(user)
     if not bot_active() and not is_admin(user.id):
-        await _reply_text(update.message, "Bot is offline. Please try again later."); return
+        await _reply_text(update.message, "○  𝙱𝚘𝚝 𝚒𝚜 𝚘𝚏𝚏𝚕𝚒𝚗𝚎. 𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚕𝚊𝚝𝚎𝚛."); return
     if is_banned(user.id):
         await _reply_html(update.message, ban_text(user.id)); return
     joined, missing = await check_channels(context.bot, user.id)
@@ -1148,7 +1179,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.data.startswith("admin_"):
         if not is_admin(q.from_user.id):
-            await q.answer("Access Denied.", show_alert=True); return
+            await q.answer("✕  𝙰𝚌𝚌𝚎𝚜𝚜 𝙳𝚎𝚗𝚒𝚎𝚍.", show_alert=True); return
         await _admin_cb(update, context, q.data)
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1157,11 +1188,11 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_banned(user.id): return
     if not context.user_data.get("waiting_for_html"):
         await _reply_html(update.message,
-            "Press <b>HTML Decoder</b> first.", reply_markup=main_kb()); return
+            "➤  𝙿𝚛𝚎𝚜𝚜 <b>⟁ HTML Decoder</b> 𝚏𝚒𝚛𝚜𝚝.", reply_markup=main_kb()); return
     doc   = update.message.document
     fname = doc.file_name or "file.html"
     if not (fname.lower().endswith(".html") or fname.lower().endswith(".htm")):
-        await _reply_html(update.message, "Only <b>.html</b> / <b>.htm</b> files are supported."); return
+        await _reply_html(update.message, "⚠  𝙾𝚗𝚕𝚢 <b>.html</b> / <b>.htm</b> 𝚏𝚒𝚕𝚎𝚜 𝚊𝚛𝚎 𝚜𝚞𝚙𝚙𝚘𝚛𝚝𝚎𝚍."); return
     context.user_data["waiting_for_html"] = False
     await _do_decode(update, context, doc, fname)
 
@@ -1171,7 +1202,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if text == "#000000":
         if is_admin(user.id): await _show_admin_panel(update, context)
-        else: await _reply_text(update.message, "Access Denied.")
+        else: await _reply_text(update.message, "✕  𝙰𝚌𝚌𝚎𝚜𝚜 𝙳𝚎𝚗𝚒𝚎𝚍.")
         return
 
     action = context.user_data.get("admin_action")
@@ -1179,12 +1210,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _process_admin_input(update, context, action, text); return
 
     if not bot_active() and not is_admin(user.id):
-        await _reply_text(update.message, "Bot is offline."); return
+        await _reply_text(update.message, "○  𝙱𝚘𝚝 𝚒𝚜 𝚘𝚏𝚏𝚕𝚒𝚗𝚎."); return
     if is_banned(user.id): return
     if context.user_data.get("waiting_for_html"):
-        await _reply_text(update.message, "Please send a .html file."); return
+        await _reply_text(update.message, "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚜𝚎𝚗𝚍 𝚊 .html 𝚏𝚒𝚕𝚎."); return
 
-    if "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱" in text or "Joined" in text:
+    if text.strip() in ("✓  𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",
+                        "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀") or "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱" in text:
         rec = db["users"].setdefault(user.id, {"username":"","name":"","joined":"","banned":False,"private_acked":[]})
         if "private_acked" not in rec: rec["private_acked"] = []
         for ch in db["channels"]:
@@ -1195,18 +1227,20 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not joined:
             await send_force_join(
                 context.bot, user.id, missing,
-                note=f"Not yet. Still <b>{len(missing)}</b> channel(s) pending.")
+                note=f"⚠  𝙽𝚘𝚝 𝚢𝚎𝚝. 𝚂𝚝𝚒𝚕𝚕 <b>{_digits(len(missing))}</b> 𝚌𝚑𝚊𝚗𝚗𝚎𝚕(𝚜) 𝚙𝚎𝚗𝚍𝚒𝚗𝚐.")
             return
         if is_banned(user.id): await _reply_html(update.message, ban_text(user.id)); return
         await send_welcome(context.bot, user.id, user.first_name); return
 
-    if "𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿" in text or "Decode" in text:
+    if text.strip() in ("⟁  𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿") \
+            or "𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿" in text:
         joined, missing = await check_channels(context.bot, user.id)
         if not joined:
             await send_force_join(context.bot, user.id, missing); return
         await _decode_start(update, context)
 
-    elif "𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿" in text or "Developer" in text:
+    elif text.strip() in ("⌘  𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿") \
+            or "𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿" in text:
         joined, missing = await check_channels(context.bot, user.id)
         if not joined:
             await send_force_join(context.bot, user.id, missing); return
@@ -1227,112 +1261,112 @@ async def _admin_cb(update, context, data):
 
     elif data == "admin_toggle_bot":
         db["settings"]["bot_active"] = not bot_active(); save_db(db)
-        await q.answer(f"Bot is now {'Online' if bot_active() else 'Offline'}.", show_alert=True)
+        await q.answer(f"{'●' if bot_active() else '○'}  Bot is now {'Online' if bot_active() else 'Offline'}.", show_alert=True)
         await edit(_panel_text(), _panel_kb())
 
     elif data == "admin_export":
         try:
             with open(DB_FILE,"rb") as f:
                 await context.bot.send_document(q.from_user.id, f, filename="database.pkl",
-                                                caption="Database exported.")
-            await q.answer("Sent.", show_alert=True)
+                                                caption="✦  𝙳𝚊𝚝𝚊𝚋𝚊𝚜𝚎 𝚎𝚡𝚙𝚘𝚛𝚝𝚎𝚍.")
+            await q.answer("✓  Sent.", show_alert=True)
         except Exception as e: await q.answer(str(e)[:180], show_alert=True)
 
     elif data == "admin_channels":
-        txt = f"{_title('𝗖𝗛𝗔𝗡𝗡𝗘𝗟  𝗟𝗜𝗦𝗧')}\n\n"
+        txt = f"{_title('𝗖𝗛𝗔𝗡𝗡𝗘𝗟  𝗟𝗜𝗦𝗧', '⟁')}\n\n"
         for i,ch in enumerate(db["channels"],1):
             lbl  = "Public" if ch.get("type","public")=="public" else "Private"
-            txt += f"{i:02d}  <b>{_esc(str(ch.get('name','?')))}</b>  ·  {lbl}\n"
-        if not db["channels"]: txt += "No channels added yet."
+            txt += f"◈  {_digits(f'{i:02d}')}  <b>{_esc(str(ch.get('name','?')))}</b>  ╌  {_mono(lbl)}\n"
+        if not db["channels"]: txt += "○  𝙽𝚘 𝚌𝚑𝚊𝚗𝚗𝚎𝚕𝚜 𝚊𝚍𝚍𝚎𝚍 𝚢𝚎𝚝."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰",  callback_data="admin_add_public_channel", style="primary"),
-             InlineKeyboardButton("𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", callback_data="admin_add_private_channel", style="primary")],
-            [InlineKeyboardButton("𝗥𝗲𝗺𝗼𝘃𝗲",      callback_data="admin_remove_channel", style="danger")],
-            [InlineKeyboardButton("𝗕𝗮𝗰𝗸",         callback_data="admin_back", style="primary")],
+            [InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰",  callback_data="admin_add_public_channel", style="primary"),
+             InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", callback_data="admin_add_private_channel", style="primary")],
+            [InlineKeyboardButton("✕  𝗥𝗲𝗺𝗼𝘃𝗲",      callback_data="admin_remove_channel", style="danger")],
+            [InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸",         callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_public_channel":
         context.user_data["admin_action"] = "add_public_channel"
         await edit(
-            f"{_title('𝗔𝗗𝗗  𝗣𝗨𝗕𝗟𝗜𝗖  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\n"
-            "Send in this format:\n\n"
-            "<code>CHANNEL_ID | CHANNEL_LINK</code>\n\n"
-            "Or just: <code>@username</code>\n\n"
-            "Bot must be an <b>Admin</b> of the channel."
+            f"{_title('𝗔𝗗𝗗  𝗣𝗨𝗕𝗟𝗜𝗖  𝗖𝗛𝗔𝗡𝗡𝗘𝗟', '✚')}\n\n"
+            "➤  𝚂𝚎𝚗𝚍 𝚒𝚗 𝚝𝚑𝚒𝚜 𝚏𝚘𝚛𝚖𝚊𝚝:\n\n"
+            "◈  <code>CHANNEL_ID | CHANNEL_LINK</code>\n\n"
+            "⬢  𝙾𝚛 𝚓𝚞𝚜𝚝: <code>@username</code>\n\n"
+            "⛨  𝙱𝚘𝚝 𝚖𝚞𝚜𝚝 𝚋𝚎 𝚊𝚗 <b>Admin</b> 𝚘𝚏 𝚝𝚑𝚎 𝚌𝚑𝚊𝚗𝚗𝚎𝚕."
         )
 
     elif data == "admin_add_private_channel":
         context.user_data["admin_action"] = "add_private_channel"
         await edit(
-            f"{_title('𝗔𝗗𝗗  𝗣𝗥𝗜𝗩𝗔𝗧𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\n"
-            "Send in this format:\n\n"
-            "<code>CHANNEL_ID | INVITATION_LINK</code>\n\n"
-            "Example: <code>-1001234567890 | https://t.me/+aBcD</code>\n\n"
-            "Link must start with <b>https://t.me/+</b>"
+            f"{_title('𝗔𝗗𝗗  𝗣𝗥𝗜𝗩𝗔𝗧𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟', '⛨')}\n\n"
+            "➤  𝚂𝚎𝚗𝚍 𝚒𝚗 𝚝𝚑𝚒𝚜 𝚏𝚘𝚛𝚖𝚊𝚝:\n\n"
+            "◈  <code>CHANNEL_ID | INVITATION_LINK</code>\n\n"
+            "⬢  𝙴𝚡𝚊𝚖𝚙𝚕𝚎: <code>-1001234567890 | https://t.me/+aBcD</code>\n\n"
+            "⚠  𝙻𝚒𝚗𝚔 𝚖𝚞𝚜𝚝 𝚜𝚝𝚊𝚛𝚝 𝚠𝚒𝚝𝚑 <b>https://t.me/+</b>"
         )
 
     elif data == "admin_remove_channel":
-        if not db["channels"]: await q.answer("No channels.", show_alert=True); return
+        if not db["channels"]: await q.answer("○  No channels.", show_alert=True); return
         rows = [[InlineKeyboardButton(
-            f"{ch.get('name','?')}  ·  {'Public' if ch.get('type','public')=='public' else 'Private'}",
+            f"✕  {ch.get('name','?')}  ╌  {'Public' if ch.get('type','public')=='public' else 'Private'}",
             callback_data=f"admin_del_ch_{i}", style="danger")] for i,ch in enumerate(db["channels"])]
-        rows.append([InlineKeyboardButton("𝗕𝗮𝗰𝗸", callback_data="admin_channels", style="primary")])
-        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟')}\n\nSelect a channel to remove:",
+        rows.append([InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_channels", style="primary")])
+        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟', '✕')}\n\n➤  𝚂𝚎𝚕𝚎𝚌𝚝 𝚊 𝚌𝚑𝚊𝚗𝚗𝚎𝚕 𝚝𝚘 𝚛𝚎𝚖𝚘𝚟𝚎:",
                    InlineKeyboardMarkup(rows))
 
     elif data.startswith("admin_del_ch_"):
         idx = int(data.split("_")[-1])
         if 0 <= idx < len(db["channels"]):
             name = db["channels"].pop(idx).get("name","?"); save_db(db)
-            await q.answer(f"{name} removed.", show_alert=True)
+            await q.answer(f"✕  {name} removed.", show_alert=True)
             await _admin_cb(update, context, "admin_channels")
 
     elif data == "admin_admins":
-        txt = f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗟𝗜𝗦𝗧')}\n\n"
+        txt = f"{_title('𝗔𝗗𝗠𝗜𝗡  𝗟𝗜𝗦𝗧', '♛')}\n\n"
         for i, aid in enumerate(db["admins"], 1):
             ud = db["users"].get(aid,{})
-            txt += f"{i:02d}  {_esc(str(ud.get('name','Unknown')))}  ·  <code>{aid}</code>\n"
-        if not db["admins"]: txt += "No admins added."
+            txt += f"♛  {_digits(f'{i:02d}')}  {_esc(str(ud.get('name','Unknown')))}  ╌  <code>{aid}</code>\n"
+        if not db["admins"]: txt += "○  𝙽𝚘 𝚊𝚍𝚖𝚒𝚗𝚜 𝚊𝚍𝚍𝚎𝚍."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻",    callback_data="admin_add_admin", style="primary"),
-             InlineKeyboardButton("𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", callback_data="admin_remove_admin", style="danger")],
-            [InlineKeyboardButton("𝗕𝗮𝗰𝗸",          callback_data="admin_back", style="primary")],
+            [InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻",    callback_data="admin_add_admin", style="primary"),
+             InlineKeyboardButton("✕  𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", callback_data="admin_remove_admin", style="danger")],
+            [InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸",          callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_admin":
         context.user_data["admin_action"] = "add_admin"
-        await edit(f"{_title('𝗔𝗗𝗗  𝗔𝗗𝗠𝗜𝗡')}\n\nSend the User ID of the new admin:")
+        await edit(f"{_title('𝗔𝗗𝗗  𝗔𝗗𝗠𝗜𝗡', '✚')}\n\n➤  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚘𝚏 𝚝𝚑𝚎 𝚗𝚎𝚠 𝚊𝚍𝚖𝚒𝚗:")
 
     elif data == "admin_remove_admin":
-        if not db["admins"]: await q.answer("No admins.", show_alert=True); return
+        if not db["admins"]: await q.answer("○  No admins.", show_alert=True); return
         rows = [[InlineKeyboardButton(
-            f"{db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
+            f"✕  {db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
             callback_data=f"admin_del_adm_{aid}", style="danger")] for aid in db["admins"]]
-        rows.append([InlineKeyboardButton("𝗕𝗮𝗰𝗸", callback_data="admin_admins", style="primary")])
-        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗔𝗗𝗠𝗜𝗡')}\n\nSelect an admin to remove:",
+        rows.append([InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_admins", style="primary")])
+        await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗔𝗗𝗠𝗜𝗡', '✕')}\n\n➤  𝚂𝚎𝚕𝚎𝚌𝚝 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗 𝚝𝚘 𝚛𝚎𝚖𝚘𝚟𝚎:",
                    InlineKeyboardMarkup(rows))
 
     elif data.startswith("admin_del_adm_"):
         aid = int(data.split("_")[-1])
         if aid in db["admins"]:
             db["admins"].remove(aid); save_db(db)
-            await q.answer("Admin removed.", show_alert=True)
+            await q.answer("✕  Admin removed.", show_alert=True)
             await _admin_cb(update, context, "admin_admins")
 
     elif data == "admin_ban":
         context.user_data["admin_action"] = "ban_user"
-        await edit(f"{_title('𝗕𝗔𝗡  𝗨𝗦𝗘𝗥')}\n\nSend the User ID to ban:")
+        await edit(f"{_title('𝗕𝗔𝗡  𝗨𝗦𝗘𝗥', '✕')}\n\n➤  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚝𝚘 𝚋𝚊𝚗:")
 
     elif data == "admin_unban":
         context.user_data["admin_action"] = "unban_user"
-        await edit(f"{_title('𝗨𝗡𝗕𝗔𝗡  𝗨𝗦𝗘𝗥')}\n\nSend the User ID to unban:")
+        await edit(f"{_title('𝗨𝗡𝗕𝗔𝗡  𝗨𝗦𝗘𝗥', '✓')}\n\n➤  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚝𝚘 𝚞𝚗𝚋𝚊𝚗:")
 
     elif data == "admin_broadcast":
         context.user_data["admin_action"] = "broadcast"
         await edit(
-            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧')}\n\n"
-            "Type your message. To add buttons:\n\n"
-            "<code>Message text\nButton Label|https://link.com</code>"
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n"
+            "➤  𝚃𝚢𝚙𝚎 𝚢𝚘𝚞𝚛 𝚖𝚎𝚜𝚜𝚊𝚐𝚎. 𝚃𝚘 𝚊𝚍𝚍 𝚋𝚞𝚝𝚝𝚘𝚗𝚜:\n\n"
+            "◈  <code>Message text\nButton Label|https://link.com</code>"
         )
 
 # ══════════════════════════════════════════════════════
@@ -1349,84 +1383,84 @@ async def _process_admin_input(update, context, action, text):
                 link = f"https://t.me/{chat.username}" if chat.username else f"https://t.me/c/{str(chat.id).lstrip('-100')}"
                 ch   = {"id":chat.id,"name":chat.title or str(chat.id),"type":"public","link":link,"username":f"@{chat.username}" if chat.username else ""}
                 if chat.id in [c["id"] for c in db["channels"]]:
-                    await _reply_text(update.message, "Channel already in list!")
+                    await _reply_text(update.message, "⚠  𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝚊𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
                 else:
                     db["channels"].append(ch); save_db(db)
-                    await _reply_html(update.message, f"✓  <b>{_esc(str(chat.title))}</b> added!\n𝗜𝗗  ·  <code>{chat.id}</code>\nLink  ·  {link}")
-            except: await _reply_html(update.message, "✕  Channel not found. Make sure bot is an Admin.")
+                    await _reply_html(update.message, f"✓  <b>{_esc(str(chat.title))}</b> 𝚊𝚍𝚍𝚎𝚍!\n◈  𝗜𝗗    ╌  <code>{chat.id}</code>\n⬢  𝗟𝗶𝗻𝗸  ╌  {link}")
+            except: await _reply_html(update.message, "✕  𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝚗𝚘𝚝 𝚏𝚘𝚞𝚗𝚍. 𝙼𝚊𝚔𝚎 𝚜𝚞𝚛𝚎 𝚋𝚘𝚝 𝚒𝚜 𝚊𝚗 𝙰𝚍𝚖𝚒𝚗.")
         elif "|" in raw:
             p = [x.strip() for x in raw.split("|",1)]
             try:
                 ch_id=int(p[0]); lnk=p[1]
-                if not lnk.startswith("https://t.me/"): await _reply_text(update.message, "✕  Invalid link format."); return
+                if not lnk.startswith("https://t.me/"): await _reply_text(update.message, "✕  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝚕𝚒𝚗𝚔 𝚏𝚘𝚛𝚖𝚊𝚝."); return
                 name=str(ch_id)
                 try:
                     chat=await context.bot.get_chat(ch_id); name=chat.title or name
                 except: pass
-                if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "Already in list!")
+                if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "⚠  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
                 else:
                     db["channels"].append({"id":ch_id,"name":name,"type":"public","link":lnk,"username":""}); save_db(db)
-                    await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> added!\n𝗜𝗗  ·  <code>{ch_id}</code>\nLink  ·  {lnk}")
-            except ValueError: await _reply_text(update.message, "✕  Invalid Channel ID.")
-        else: await _reply_html(update.message, "✕  Use: <code>@username</code>  or  <code>ID | LINK</code>")
+                    await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> 𝚊𝚍𝚍𝚎𝚍!\n◈  𝗜𝗗    ╌  <code>{ch_id}</code>\n⬢  𝗟𝗶𝗻𝗸  ╌  {lnk}")
+            except ValueError: await _reply_text(update.message, "✕  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝙸𝙳.")
+        else: await _reply_html(update.message, "✕  𝚄𝚜𝚎: <code>@username</code>  𝚘𝚛  <code>ID | LINK</code>")
 
     elif action == "add_private_channel":
         raw = text.strip()
-        if "|" not in raw: await _reply_html(update.message, "✕  Use: <code>CHANNEL_ID | INVITATION_LINK</code>"); return
+        if "|" not in raw: await _reply_html(update.message, "✕  𝚄𝚜𝚎: <code>CHANNEL_ID | INVITATION_LINK</code>"); return
         p = [x.strip() for x in raw.split("|",1)]
         try:
             ch_id=int(p[0]); inv=p[1]
             if not (inv.startswith("https://t.me/+") or inv.startswith("https://t.me/joinchat/")):
-                await _reply_text(update.message, "✕  Link must start with https://t.me/+"); return
+                await _reply_text(update.message, "✕  𝙻𝚒𝚗𝚔 𝚖𝚞𝚜𝚝 𝚜𝚝𝚊𝚛𝚝 𝚠𝚒𝚝𝚑 https://t.me/+"); return
             name=str(ch_id)
             try:
                 chat=await context.bot.get_chat(ch_id); name=chat.title or name
             except: pass
-            if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "Already in list!")
+            if ch_id in [c["id"] for c in db["channels"]]: await _reply_text(update.message, "⚠  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚒𝚗 𝚕𝚒𝚜𝚝!")
             else:
                 db["channels"].append({"id":ch_id,"name":name,"type":"private","link":inv,"username":""}); save_db(db)
-                await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> added!\n𝗜𝗗  ·  <code>{ch_id}</code>\nLink  ·  {inv}")
-        except ValueError: await _reply_text(update.message, "✕  Invalid Channel ID.")
+                await _reply_html(update.message, f"✓  <b>{_esc(str(name))}</b> 𝚊𝚍𝚍𝚎𝚍!\n◈  𝗜𝗗    ╌  <code>{ch_id}</code>\n⬢  𝗟𝗶𝗻𝗸  ╌  {inv}")
+        except ValueError: await _reply_text(update.message, "✕  𝙸𝚗𝚟𝚊𝚕𝚒𝚍 𝙲𝚑𝚊𝚗𝚗𝚎𝚕 𝙸𝙳.")
 
     elif action == "add_admin":
         try:
             aid=int(text.strip())
-            if aid==OWNER_ID: await _reply_text(update.message, "Owner already has highest authority!")
-            elif aid in db["admins"]: await _reply_text(update.message, "Already an admin!")
+            if aid==OWNER_ID: await _reply_text(update.message, "♛  𝙾𝚠𝚗𝚎𝚛 𝚊𝚕𝚛𝚎𝚊𝚍𝚢 𝚑𝚊𝚜 𝚑𝚒𝚐𝚑𝚎𝚜𝚝 𝚊𝚞𝚝𝚑𝚘𝚛𝚒𝚝𝚢!")
+            elif aid in db["admins"]: await _reply_text(update.message, "⚠  𝙰𝚕𝚛𝚎𝚊𝚍𝚢 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗!")
             else:
                 db["admins"].append(aid); save_db(db)
-                await _reply_html(update.message, f"✓  ID <code>{aid}</code> is now an admin!")
-        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
+                await _reply_html(update.message, f"✓  𝙸𝙳 <code>{aid}</code> 𝚒𝚜 𝚗𝚘𝚠 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗!")
+        except ValueError: await _reply_text(update.message, "✕  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
 
     elif action == "ban_user":
         try:
             bid=int(text.strip())
-            if bid==OWNER_ID: await _reply_text(update.message, "✕  Owner cannot be banned!")
+            if bid==OWNER_ID: await _reply_text(update.message, "✕  𝙾𝚠𝚗𝚎𝚛 𝚌𝚊𝚗𝚗𝚘𝚝 𝚋𝚎 𝚋𝚊𝚗𝚗𝚎𝚍!")
             else:
                 if bid not in db["users"]: db["users"][bid]={"username":"","name":"Unknown","joined":"","banned":True,"private_acked":[]}
                 else: db["users"][bid]["banned"]=True
-                save_db(db); await _reply_html(update.message, f"✓  ID <code>{bid}</code> banned!")
-        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
+                save_db(db); await _reply_html(update.message, f"✓  𝙸𝙳 <code>{bid}</code> 𝚋𝚊𝚗𝚗𝚎𝚍!")
+        except ValueError: await _reply_text(update.message, "✕  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
 
     elif action == "unban_user":
         try:
             uid=int(text.strip())
             if uid in db["users"]:
                 db["users"][uid]["banned"]=False; save_db(db)
-                await _reply_html(update.message, f"✓  ID <code>{uid}</code> unbanned!")
-            else: await _reply_text(update.message, "ID not in database.")
-        except ValueError: await _reply_text(update.message, "✕  Send a valid User ID.")
+                await _reply_html(update.message, f"✓  𝙸𝙳 <code>{uid}</code> 𝚞𝚗𝚋𝚊𝚗𝚗𝚎𝚍!")
+            else: await _reply_text(update.message, "○  𝙸𝙳 𝚗𝚘𝚝 𝚒𝚗 𝚍𝚊𝚝𝚊𝚋𝚊𝚜𝚎.")
+        except ValueError: await _reply_text(update.message, "✕  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
 
     elif action == "broadcast":
         lines=text.strip().split("\n"); msg_lines=[]; btn_rows=[]
         for line in lines:
             if "|" in line:
                 p=line.split("|",1)
-                if p[1].strip().startswith("http"): btn_rows.append([InlineKeyboardButton(p[0].strip(), url=p[1].strip(), style="primary")]); continue
+                if p[1].strip().startswith("http"): btn_rows.append([InlineKeyboardButton(f"➤  {p[0].strip()}", url=p[1].strip(), style="primary")]); continue
             msg_lines.append(line)
         btxt="\n".join(msg_lines).strip(); markup=InlineKeyboardMarkup(btn_rows) if btn_rows else None
         total=len(db["users"]); ok=fail=0; last_edit=0.0
-        prog=await _reply_html(update.message, f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧')}\n\nSending  ·  0/{total}")
+        prog=await _reply_html(update.message, f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n●  𝚂𝚎𝚗𝚍𝚒𝚗𝚐  ╌  𝟎/{_digits(total)}")
         for uid in list(db["users"].keys()):
             try: await context.bot.send_message(uid,btxt,reply_markup=markup); ok+=1
             except: fail+=1
@@ -1436,13 +1470,16 @@ async def _process_admin_input(update, context, action, text):
                 pct = int((ok+fail) * 100 / total) if total else 100
                 await safe_edit(prog, _progress_text(
                     "𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧",
-            f"✓  Sent    ·  <b>{ok}</b>\n✕  Failed  ·  <b>{fail}</b>\n◆  Total   ·  <b>{total}</b>",
-                    1 if (ok+fail) < total else 3, pct),
+                    ["Prepare audience", "Send messages", "Complete"],
+                    1 if (ok+fail) < total else 3, pct) +
+                    f"\n\n✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>"
+                    f"\n✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>"
+                    f"\n◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>",
                     wait_on_429=False, parse_mode=ParseMode.HTML)
         await safe_edit(
             prog,
-            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘')}\n\n"
-            f"✓  Sent    ·  <b>{ok}</b>\n✕  Failed  ·  <b>{fail}</b>\n◆  Total   ·  <b>{total}</b>",
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘', '✦')}\n\n"
+            f"✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>\n✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>\n◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>\n{RULE}\n➤  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚏𝚒𝚗𝚒𝚜𝚑𝚎𝚍",
             parse_mode=ParseMode.HTML)
 
 # ══════════════════════════════════════════════════════
