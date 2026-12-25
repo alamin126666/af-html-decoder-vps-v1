@@ -386,10 +386,52 @@ async def _wait_fonts_capped(page):
         pass
 
 async def _page_screenshot(page):
+    """Capture a Telegram-safe JPEG preview.
+
+    Playwright's page.screenshot() internally waits for webfonts before
+    capturing — that internal wait is NOT capped by our fonts race and
+    was the real "waiting for fonts to load..." timeout. CDP
+    Page.captureScreenshot captures the current surface directly with no
+    font wait. Clip is capped (1280 x max 1800) so tall decoded pages
+    cannot produce oversized photos Telegram rejects; no full_page.
+    """
     await _wait_fonts_capped(page)
-    return await page.screenshot(
-        full_page=True, type="png",
-        timeout=SCREENSHOT_TIMEOUT_MS, animations="disabled")
+    try:
+        height = await page.evaluate(
+            "() => Math.max(document.documentElement.scrollHeight,"
+            " document.body ? document.body.scrollHeight : 0,"
+            " window.innerHeight)")
+        height = max(800, min(int(height or 800), 1800))
+        session = await page.context.new_cdp_session(page)
+        try:
+            result = await asyncio.wait_for(
+                session.send("Page.captureScreenshot", {
+                    "format": "jpeg",
+                    "quality": 80,
+                    "clip": {"x": 0, "y": 0, "width": 1280,
+                             "height": height, "scale": 1},
+                    "captureBeyondViewport": True,
+                    "fromSurface": True,
+                }),
+                timeout=30)
+        finally:
+            try:
+                await session.detach()
+            except Exception:
+                pass
+        data = base64.b64decode(result["data"])
+        if not data:
+            raise ValueError("empty screenshot data")
+        logger.info(f"SCREENSHOT_OK bytes={len(data)}")
+        return data
+    except Exception as cdp_e:
+        logger.warning(
+            f"SCREENSHOT_FAILED stage=capture type=cdp reason={cdp_e}")
+        data = await page.screenshot(
+            full_page=False, type="jpeg", quality=80,
+            timeout=30000, animations="disabled")
+        logger.info(f"SCREENSHOT_OK bytes={len(data)}")
+        return data
 
 async def render_html(path):
     """Server engine: render is the decode mechanism, so a render failure
@@ -413,7 +455,9 @@ async def render_html(path):
             try:
                 screenshot = await _page_screenshot(page)
             except Exception as e:
-                logger.warning(f"Preview screenshot failed (decode ok): {e}")
+                logger.warning(
+                    f"SCREENSHOT_FAILED stage=capture type=render "
+                    f"reason={e}")
                 screenshot = None
         finally:
             await browser.close()
@@ -429,8 +473,13 @@ async def take_screenshot(html_path):
             # redirect.  Screenshots must render the decoded artifact only; they
             # must never turn a successful decode into another server render.
             async def block_external(route):
+                # Allow stylesheet/font/image so the preview looks like the
+                # real page; abort only script/document/websocket so a
+                # decoded file can never execute or redirect the preview.
                 url = route.request.url.lower()
-                if url.startswith(("http://", "https://", "ws://", "wss://")):
+                if (url.startswith(("http://", "https://", "ws://", "wss://"))
+                        and route.request.resource_type
+                        in ("script", "document", "websocket")):
                     await route.abort()
                 else:
                     await route.continue_()
@@ -453,7 +502,8 @@ async def _safe_screenshot(html_path):
     try:
         return await take_screenshot(html_path)
     except Exception as e:
-        logger.warning(f"Preview screenshot failed (decode ok): {e}")
+        logger.warning(
+            f"SCREENSHOT_FAILED stage=capture type=preview reason={e}")
         return None
 
 # ══════════════════════════════════════════════════════
@@ -1609,16 +1659,60 @@ async def _do_decode(update, context, doc, fname):
             db["stats"]["total_decodes"] = db["stats"].get("total_decodes", 0) + 1
             save_db(db)
 
-            # ── Send decoded file FIRST (never wait on a screenshot) ──
+            # ── Delivery order (user order 2026-12-25) ─────────────
+            # 1) Screenshot FIRST, then the decoded file.
+            # 2) Screenshot unavailable -> success GIF FIRST, then file.
+            # Nothing among result items precedes screenshot/GIF.
             await _anim_edit(msg, _engine_msg(engine_key, 4, pct=100))
             await asyncio.sleep(0.25)
             elapsed = time.monotonic() - started
+
+            # Always retry on the decoded local file when no screenshot
+            # yet — even if the Server render already tried once and
+            # failed (preview_done must not block the second attempt).
+            if screenshot is None:
+                screenshot = await _safe_screenshot(out_path)
+            elapsed = time.monotonic() - started
+            try: await msg.delete()
+            except Exception: pass
+
+            photo_sent = False
+            if screenshot:
+                import io
+                try:
+                    photo_file = io.BytesIO(screenshot)
+                    photo_file.name = "screenshot.jpg"
+                    await update.message.reply_photo(
+                        photo=photo_file,
+                        caption=(
+                            f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
+                            f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                            "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚋𝚎𝚕𝚘𝚠"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                    )
+                    photo_sent = True
+                except Exception as e:
+                    logger.warning(
+                        f"SCREENSHOT_FAILED stage=send type=photo "
+                        f"reason={e}")
+            if not photo_sent:
+                await _send_banner(
+                    context.bot, update.effective_chat.id, "success",
+                    f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
+                    f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
+                    f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                    f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
+                    f"{RULE}\n"
+                    "◆  𝙿𝚛𝚎𝚟𝚒𝚎𝚠 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝 𝚒𝚜 𝚗𝚘𝚝 𝚊𝚟𝚊𝚒𝚕𝚊𝚋𝚕𝚎.\n"
+                    "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢 𝚋𝚎𝚕𝚘𝚠")
+
+            # ── Decoded file AFTER screenshot / success GIF ────────
             try:
                 await context.bot.send_chat_action(
                     update.effective_chat.id, ChatAction.UPLOAD_DOCUMENT)
             except Exception:
                 pass
-
             with open(out_path, "rb") as f:
                 await update.message.reply_document(
                     document=f, filename=out_name,
@@ -1632,40 +1726,6 @@ async def _do_decode(update, context, doc, fname):
                     ),
                     parse_mode=ParseMode.HTML,
                 )
-            try: await msg.delete()
-            except Exception: pass
-
-            # ── Preview screenshot AFTER the file ────────────────────
-            # Screenshot OK → photo. Screenshot missing/failed → the
-            # success GIF banner (decode itself already succeeded).
-            if screenshot is None and not preview_done:
-                screenshot = await _safe_screenshot(out_path)
-            photo_sent = False
-            if screenshot:
-                import io
-                try:
-                    await update.message.reply_photo(
-                        photo=io.BytesIO(screenshot),
-                        caption=(
-                            f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
-                            f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
-                            "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚊𝚋𝚘𝚟𝚎"
-                        ),
-                        parse_mode=ParseMode.HTML,
-                    )
-                    photo_sent = True
-                except Exception as e:
-                    logger.warning(f"Preview photo send failed (decode ok): {e}")
-            if not photo_sent:
-                await _send_banner(
-                    context.bot, update.effective_chat.id, "success",
-                    f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
-                    f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
-                    f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
-                    f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
-                    f"{RULE}\n"
-                    "◆  𝙿𝚛𝚎𝚟𝚒𝚎𝚠 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝 𝚒𝚜 𝚗𝚘𝚝 𝚊𝚟𝚊𝚒𝚕𝚊𝚋𝚕𝚎.\n"
-                    "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢 𝚊𝚋𝚘𝚟𝚎")
 
     except Exception as e:
         logger.error(f"Decode error: {e}")
