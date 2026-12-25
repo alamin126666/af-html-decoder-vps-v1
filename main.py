@@ -233,7 +233,21 @@ def _default_db():
             "settings": {"bot_active": True}, "banner_file_ids": {},
             "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0}}
 
+def _restore_db_once():
+    # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
+    # Marker prevents overwriting the live database on later restarts/pulls.
+    marker = ".db-restored"
+    if os.path.exists("database.pkl.b64") and not os.path.exists(marker):
+        try:
+            with open("database.pkl.b64", "rb") as f:
+                raw = base64.b64decode(f.read())
+            with open(DB_FILE, "wb") as f: f.write(raw)
+            with open(marker, "w") as f: f.write("restored\n")
+            logger.info(f"Database restored from database.pkl.b64 ({len(raw)} bytes)")
+        except Exception as e: logger.error(f"DB restore error: {e}")
+
 def load_db():
+    _restore_db_once()
     if os.path.exists(DB_FILE):
         try:
             with open(DB_FILE, "rb") as f: data = pickle.load(f)
