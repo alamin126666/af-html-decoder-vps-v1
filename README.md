@@ -8,7 +8,7 @@
 
 - রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
-- Welcome আর Force Join screen-এ সবসময় animation চলা GIF banner
+- Welcome, Force Join, Decode Failed আর Decode Successful (screenshot preview না এলে) screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
 - GIF banner গুলো repo-তে `assets/*.gif.b64` text file হিসেবে থাকে, bot চালু হলে নিজে `assets/*.gif` বানিয়ে নেয়। প্রথমবার পাঠানোর পর Telegram file ID database-এ save থাকে, তাই পরে banner সাথে সাথে আসে।
 - পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই, ওগুলো এখন ignore হয়। ZIP package-এ আগের database (`database.pkl`) আছে,

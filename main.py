@@ -88,7 +88,7 @@ async def _reply_text(message, text, **kwargs):
 def _menu_button(text, style):
     return KeyboardButton(text=text, style=style)
 
-# ── Animated GIF banners (welcome + force-join) ──────────────────────────
+# ── Animated GIF banners (welcome, force-join, failed, success) ─────────
 # GIFs ship as base64 text (assets/*.gif.b64) so they survive git/GitHub
 # text-only pushes; they are decoded to assets/*.gif on first use and the
 # Telegram file_id is cached in the db so later sends are instant.
@@ -97,6 +97,8 @@ ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 _BANNERS = {
     "welcome": "banner-welcome.gif",
     "join": "banner-join.gif",
+    "failed": "banner-failed.gif",
+    "success": "banner-success.gif",
 }
 
 def _ensure_banner_assets():
@@ -327,7 +329,7 @@ def welcome_text(first_name):
         "◈  <b>TMS CYBER</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
         "◈  <b>RDX v7.1</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
         "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n"
-        "◈  <b>HABIB V2</b> · <b>Shadow VM</b> · <b>TDX</b>\n"
+        "◈  <b>HABIB V2</b> · <b>BM engine</b> · <b>TDX</b>\n"
         "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
         "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n\n"
         f"{RULE}\n"
@@ -984,15 +986,15 @@ def decode_shadow_vm(html: str) -> str:
     got = {k: v for k, v in re.findall(r"var\s+_([abc])\s*=\s*'([A-Za-z0-9+/=]+)'", html)}
     joined = got.get('a', '') + got.get('b', '') + got.get('c', '')
     if not joined:
-        raise ValueError("Shadow VM payload strings not found")
+        raise ValueError("BM engine payload strings not found")
     code = _b64_bytes(joined).decode('utf-8', errors='replace')
     bc_m = re.search(r'var\s+_bytecode\s*=\s*\[([\d,\s]+)\]', code)
     if not bc_m:
-        return _require_html(code, "Shadow VM")
+        return _require_html(code, "BM engine")
     def const(name):
         mm = re.search(r'var\s+' + name + r'\s*=\s*(\d+)', code)
         if not mm:
-            raise ValueError(f"Shadow VM {name} not found")
+            raise ValueError(f"BM engine {name} not found")
         return int(mm.group(1))
     k1, k2 = const('_K1'), const('_K2')
     rot, roll, salt = const('_ROT'), const('_ROLL_STEP'), const('_XOR_SALT')
@@ -1020,7 +1022,7 @@ def decode_shadow_vm(html: str) -> str:
             break
     b64 = bytes(out).decode('latin-1')
     text = _b64_bytes(b64).decode('utf-8', errors='strict')
-    return _require_html(text, "Shadow VM")
+    return _require_html(text, "BM engine")
 
 # ── Byte XOR Rolling ───────────────────────────────────
 def detect_byte_xor(html: str) -> bool:
@@ -1235,7 +1237,7 @@ _EXTRA_ENGINES = [
     (detect_bj_devs,       decode_bj_devs,       "BJ_Devs Engine",            "bj_devs",       "𝗕𝗝_𝗗𝗘𝗩𝗦  𝗘𝗡𝗚𝗜𝗡𝗘"),
     (detect_tdx,           decode_tdx,           "TDX Engine",                "tdx",           "𝗧𝗗𝗫  𝗘𝗡𝗚𝗜𝗡𝗘"),
     (detect_habib_v2,      decode_habib_v2,      "HABIB V2 Engine",           "habib_v2",      "𝗛𝗔𝗕𝗜𝗕  𝗩𝟮  𝗘𝗡𝗚𝗜𝗡𝗘"),
-    (detect_shadow_vm,     decode_shadow_vm,     "Shadow VM Engine",          "shadow_vm",     "𝗦𝗛𝗔𝗗𝗢𝗪  𝗩𝗠  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_shadow_vm,     decode_shadow_vm,     "BM engine",          "shadow_vm",     "𝗕𝗠  𝗘𝗡𝗚𝗜𝗡𝗘"),
     (detect_byte_xor,      decode_byte_xor,      "Byte XOR Rolling Engine",   "byte_xor",      "𝗕𝗬𝗧𝗘  𝗫𝗢𝗥  𝗘𝗡𝗚𝗜𝗡𝗘"),
     (detect_xor_b64,       decode_xor_b64,       "XOR + Base64 Engine",       "xor_b64",       "𝗫𝗢𝗥  𝗕𝗔𝗦𝗘𝟲𝟰  𝗘𝗡𝗚𝗜𝗡𝗘"),
     (detect_rev_b64,       decode_rev_b64,       "BD AKASH Engine",           "bd_akash",      "𝗕𝗗  𝗔𝗞𝗔𝗦𝗛  𝗘𝗡𝗚𝗜𝗡𝗘"),
@@ -1335,7 +1337,7 @@ async def _decode_start(update, context):
         f"{_section('𝗔𝗨𝗧𝗢-𝗗𝗘𝗧𝗘𝗖𝗧𝗦')}\n"
         "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
         "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server\n"
-        "◈  HABIB V2  ·  Shadow VM  ·  TDX  ·  BJ_Devs\n"
+        "◈  HABIB V2  ·  BM engine  ·  TDX  ·  BJ_Devs\n"
         "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑"
     )
 
@@ -1380,10 +1382,10 @@ _ENGINE_UI = {
                   ["Read _pData / _symMap", "Derive sA sB sC seeds",
                    "Map symbols to bytes", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HABIB V2 Cipher"),
-    "shadow_vm": ("𝗦𝗛𝗔𝗗𝗢𝗪  𝗩𝗠  𝗘𝗡𝗚𝗜𝗡𝗘", "⬣",
+    "shadow_vm": ("𝗕𝗠  𝗘𝗡𝗚𝗜𝗡𝗘", "⬣",
                   ["Load VM bytecode", "Run stack VM",
                    "Collect output HTML", "Save decoded file"],
-                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Shadow VM"),
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  BM engine"),
     "byte_xor":  ("𝗕𝗬𝗧𝗘  𝗫𝗢𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⫸",
                   ["Read _k _s _b arrays", "Rolling XOR decrypt",
                    "Rebuild HTML", "Save decoded file"],
@@ -1633,9 +1635,12 @@ async def _do_decode(update, context, doc, fname):
             try: await msg.delete()
             except Exception: pass
 
-            # ── Preview screenshot AFTER the file; failure is silent ──
+            # ── Preview screenshot AFTER the file ────────────────────
+            # Screenshot OK → photo. Screenshot missing/failed → the
+            # success GIF banner (decode itself already succeeded).
             if screenshot is None and not preview_done:
                 screenshot = await _safe_screenshot(out_path)
+            photo_sent = False
             if screenshot:
                 import io
                 try:
@@ -1648,8 +1653,19 @@ async def _do_decode(update, context, doc, fname):
                         ),
                         parse_mode=ParseMode.HTML,
                     )
+                    photo_sent = True
                 except Exception as e:
                     logger.warning(f"Preview photo send failed (decode ok): {e}")
+            if not photo_sent:
+                await _send_banner(
+                    context.bot, update.effective_chat.id, "success",
+                    f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
+                    f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
+                    f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                    f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
+                    f"{RULE}\n"
+                    "◆  𝙿𝚛𝚎𝚟𝚒𝚎𝚠 𝚜𝚌𝚛𝚎𝚎𝚗𝚜𝚑𝚘𝚝 𝚒𝚜 𝚗𝚘𝚝 𝚊𝚟𝚊𝚒𝚕𝚊𝚋𝚕𝚎.\n"
+                    "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢 𝚊𝚋𝚘𝚟𝚎")
 
     except Exception as e:
         logger.error(f"Decode error: {e}")
@@ -1657,13 +1673,25 @@ async def _do_decode(update, context, doc, fname):
             detail = "𝙳𝚎𝚌𝚘𝚍𝚎 𝚝𝚒𝚖𝚎𝚍 𝚘𝚞𝚝. 𝚃𝚑𝚎 𝚙𝚊𝚐𝚎 𝚝𝚘𝚘𝚔 𝚝𝚘𝚘 𝚕𝚘𝚗𝚐 𝚝𝚘 𝚛𝚎𝚗𝚍𝚎𝚛."
         else:
             detail = "𝚃𝚑𝚒𝚜 𝚏𝚒𝚕𝚎 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚍𝚎𝚌𝚘𝚍𝚎𝚍."
-        await safe_edit(
-            msg,
+        failure_caption = (
             f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗', '✕')}\n\n"
+            f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(fname)}</code>\n"
             f"✕  {detail}\n\n"
             f"{RULE}\n"
-            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚏𝚒𝚕𝚎.",
-            parse_mode=ParseMode.HTML)
+            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚏𝚒𝚕𝚎.")
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+        try:
+            # Separate animated GIF banner for a true decode failure;
+            # _send_banner itself falls back to text-only if GIF fails.
+            await _send_banner(
+                context.bot, update.effective_chat.id, "failed",
+                failure_caption)
+        except Exception as banner_e:
+            logger.warning(f"Failed-banner send failed: {banner_e}")
+            await _reply_html(update.message, failure_caption)
 
 # ══════════════════════════════════════════════════════
 #   DEVELOPER INFO  — New Design
@@ -1684,7 +1712,7 @@ async def _dev_info(update, context):
         "◈  RDX v7.1     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  HABIB V2     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Shadow VM    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  BM engine    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  TDX          ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  BJ_Devs      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  Byte XOR     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
@@ -1721,7 +1749,7 @@ async def _bot_status(update, context):
         f"◈  𝟎𝟔  RDX v7.1   ╌  <b>{_digits(db['stats'].get('rdx',0))}</b>\n"
         f"◈  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n"
         f"◈  𝟎𝟖  HABIB V2   ╌  <b>{_digits(db['stats'].get('habib_v2',0))}</b>\n"
-        f"◈  𝟎𝟗  Shadow VM  ╌  <b>{_digits(db['stats'].get('shadow_vm',0))}</b>\n"
+        f"◈  𝟎𝟗  BM engine  ╌  <b>{_digits(db['stats'].get('shadow_vm',0))}</b>\n"
         f"◈  𝟏𝟎  TDX        ╌  <b>{_digits(db['stats'].get('tdx',0))}</b>\n"
         f"◈  𝟏𝟏  BJ_Devs    ╌  <b>{_digits(db['stats'].get('bj_devs',0))}</b>\n"
         f"◈  𝟏𝟐  Byte XOR   ╌  <b>{_digits(db['stats'].get('byte_xor',0))}</b>\n"
