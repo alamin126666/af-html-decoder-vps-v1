@@ -1,0 +1,120 @@
+# AF HTML Decoder Bot — BDIX VPS
+
+এই package-টা নতুন VPS-এর জন্য full ready করা। Railway/Render-এর ফাইল বাদ দেওয়া হয়েছে।
+ভেতরে আছে: bot-এর আসল code (`main.py`), RDX decoder (`RDX_DECODER_v7_1.js`),
+আর সহজ install/control script। ZIP package-এ আগের database (`database.pkl`) আছে,
+কিন্তু public GitHub repo-তে user data-র সুরক্ষায় database রাখা হয়নি।
+
+## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
+
+- Python 3.10 বা তার উপরে
+- Node.js (RDX decoder-এর জন্য)
+- Chromium (screenshot-এর জন্য, Playwright দিয়ে নিজে download হবে)
+- Bot Token (BotFather থেকে) আর তোমার Telegram numeric Owner ID
+
+## Install করার নিয়ম
+
+প্রথমে ZIP ফাইলটা VPS-এ upload করো। তারপর VPS terminal-এ একটা একটা করে
+নিচের command গুলো চালাও। একবারে একটা command, তারপর Enter।
+
+ZIP খোলো:
+
+```
+unzip af-html-decoder-bot-bdix-vps.zip
+```
+
+Bot-এর folder-এ ঢোকো:
+
+```
+cd af-html-decoder-bot
+```
+
+Install চালাও:
+
+```
+bash install.sh
+```
+
+Installer একটা একটা করে চাইবে:
+
+1. **BOT_TOKEN** — BotFather থেকে পাওয়া token paste করো
+2. **OWNER_ID** — তোমার Telegram numeric ID (শুধু number)
+3. **OWNER_USERNAME** — না বদলাতে চাইলে শুধু Enter
+4. **PORT** — না বদলাতে চাইলে শুধু Enter (8080 থাকবে)
+
+তারপর installer নিজে Python/Node বসাবে, package download করবে,
+token ঠিক আছে কিনা check করবে, আর bot চালু করে দেবে।
+প্রথমবার কয়েক মিনিট লাগতে পারে, মাঝখানে terminal বন্ধ কোরো না।
+
+শেষে "HOYE GECHE! Bot chalu ache." লেখা এলে Telegram-এ গিয়ে bot-কে `/start` দাও।
+
+## GitHub থেকে install (clone করে)
+
+ZIP না তুলে GitHub থেকেও সরাসরি VPS-এ নামানো যায়। VPS terminal-এ
+একটা একটা করে চালাও:
+
+```
+git clone https://github.com/alamin126666/af-html-decoder-vps-v1.git
+```
+
+```
+cd af-html-decoder-vps-v1
+```
+
+```
+bash install.sh
+```
+
+বাকি সব একই: installer token আর Owner ID চাইবে, নিজে সব বসিয়ে bot চালু করবে।
+এই repo public, তাই user data-র সুরক্ষায় `database.pkl` repo-তে রাখা হয়নি।
+Clone করে চালালে bot নিজে নতুন খালি database বানিয়ে নেবে, আগের user/stats থাকবে না।
+আগের data চাইলে ZIP package-এর ভেতরের `database.pkl` ফাইলটা আলাদা করে
+সরাসরি VPS-এর bot folder-এ upload করে দাও, GitHub দিয়ে নয়।
+
+## Bot চালানো / বন্ধ করা
+
+সব command bot-এর folder-এর ভেতর থেকে চালাতে হবে।
+
+Bot চালু আছে কিনা দেখো:
+
+```
+bash status.sh
+```
+
+Bot চালু করো:
+
+```
+bash start.sh
+```
+
+Bot বন্ধ করো:
+
+```
+bash stop.sh
+```
+
+Bot restart করো:
+
+```
+bash restart.sh
+```
+
+শেষের log দেখো:
+
+```
+bash logs.sh
+```
+
+## জরুরি কথা
+
+- **একই token দিয়ে bot 2 জায়গায় একসাথে চালানো যাবে না।**
+  পুরনো VPS-এ এই bot চালু থাকলে, নতুন VPS-এ চালুর আগে পুরনোটা বন্ধ করো।
+  না হলে Telegram error দেবে আর bot ঠিকমতো reply দেবে না।
+- PHP webhook version আগেই বন্ধ করা আছে, তাই এই Python polling bot চালাতে সমস্যা নেই।
+- Token `.env` ফাইলে থাকে। এই ফাইল কাউকে দিও না, screenshot-এ দেখিও না।
+- আবার `bash install.sh` চালালে Enter দিলেই আগের save করা token/ID থেকে যাবে,
+  আর পুরনো database-এর একটা backup কপি তৈরি হবে।
+- VPS-এ systemd থাকলে bot crash করলে বা VPS restart হলেও নিজে নিজে চালু হবে।
+  systemd না থাকলে (container VPS) restart-এর পর নিজে `bash start.sh` চালাতে হবে।
+- Log ফাইলের নাম `bot.log`। কারো সাহায্য লাগলে log দেখাতে পারো,
+  কিন্তু `.env` ফাইল কখনো দেখিও না।

@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+bot.log
+*.log
+bot.pid
+*.pid
+database.pkl
+database-backup-*.pkl
