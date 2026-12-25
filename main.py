@@ -194,7 +194,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0}}
 
 def load_db():
     if os.path.exists(DB_FILE):
@@ -291,7 +291,10 @@ def welcome_text(first_name):
         "◈  <b>BASE 777</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
         "◈  <b>TMS CYBER</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
         "◈  <b>RDX v7.1</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n\n"
+        "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n"
+        "◈  <b>HABIB V2</b> · <b>Shadow VM</b> · <b>TDX</b>\n"
+        "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
+        "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -378,6 +381,9 @@ def _js_unescape(s):
     return s
 
 def detect_phpkobo(html):
+    if detect_gz_json(html) or detect_bj_devs(html) or detect_tdx(html) \
+            or detect_habib_v2(html) or detect_shadow_vm(html):
+        return False
     # Do not inspect only the first script: phpkobo wrappers are often
     # preceded by a small bootstrap/config block.  Require both the dynamic
     # Function constructor and its characteristic _Srkpv/B payload marker.
@@ -742,6 +748,417 @@ def _tms_cyber_msg(step):
     return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥", _TMS_STEPS, step, pct)
 
 # ══════════════════════════════════════════════════════
+#   EXTRA ENGINES  (ported from SHAFIN PREMIUM DECODER;
+#   only formats the bot did not already cover)
+# ══════════════════════════════════════════════════════
+import gzip as _gzip
+import html as _html_mod
+import urllib.parse as _urlparse
+
+_STD_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+_SCRIPT_RX = re.compile(r'<script\b([^>]*)>([\s\S]*?)</script>', re.IGNORECASE)
+
+def _b64_bytes(data: str) -> bytes:
+    s = re.sub(r'[^A-Za-z0-9+/]', '', data.replace('-', '+').replace('_', '/'))
+    s += "=" * ((4 - len(s) % 4) % 4)
+    return base64.b64decode(s)
+
+def _js_unescape_str(s: str) -> str:
+    def repl(m):
+        if m.group(1): return chr(int(m.group(1), 16))
+        if m.group(2): return chr(int(m.group(2), 16))
+        if m.group(3): return chr(int(m.group(3), 16))
+        ch = m.group(4)
+        return {'n': '\n', 'r': '\r', 't': '\t', 'b': '\b',
+                'f': '\f', 'v': '\v', '0': '\0'}.get(ch, ch)
+    return re.sub(r'\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([\s\S]))',
+                  repl, s)
+
+def _parse_symbol_list(html: str):
+    m = re.search(r'(?:_emjList|_0xemj)\s*=\s*\[([\s\S]*?)\]\s*[;,]', html)
+    if not m:
+        return None
+    items = [_js_unescape_str(a if a else b)
+             for a, b in re.findall(r'"((?:[^"\\]|\\[\s\S])*)"|\'((?:[^\'\\]|\\[\s\S])*)\'', m.group(1))]
+    return items if len(items) == 64 else None
+
+def _require_html(text: str, name: str) -> str:
+    if len(text) < 50 or not re.search(r'<(?:!doctype\s+html|html\b|body\b|div\b|script\b|style\b)', text, re.I):
+        raise ValueError(f"{name} result did not contain HTML")
+    return text.strip() + "\n"
+
+# ── gz JSON payload ────────────────────────────────────
+def detect_gz_json(html: str) -> bool:
+    head = html.lstrip()[:600]
+    return head.startswith('{') and re.search(r'"enc"\s*:\s*"gz"', head) is not None \
+        and re.search(r'"payload"\s*:\s*"', head) is not None
+
+def decode_gz_json(html: str) -> str:
+    m = re.search(r'"payload"\s*:\s*"([A-Za-z0-9+/=\\\s]+)"', html)
+    if not m:
+        raise ValueError("gz JSON payload field not found")
+    raw = _gzip.decompress(_b64_bytes(m.group(1).replace('\\/', '/')))
+    return _require_html(raw.decode('utf-8', errors='strict'), "gz JSON")
+
+# ── BJ_Devs ────────────────────────────────────────────
+def detect_bj_devs(html: str) -> bool:
+    return re.search(r'var\s+finalData_0\s*=\s*"', html) is not None \
+        and re.search(r'function\s+decryptData\s*\(', html) is not None
+
+def decode_bj_devs(html: str) -> str:
+    code = re.sub(r'/\*[\s\S]*?\*/', '', html)
+    parts = {int(i): v for i, v in re.findall(r'var\s+finalData_(\d+)\s*=\s*"([^"]*)"', code)}
+    if not parts:
+        raise ValueError("BJ_Devs finalData pieces not found")
+    comb = ""
+    for i in range(max(parts) + 1):
+        if i not in parts:
+            raise ValueError(f"BJ_Devs piece finalData_{i} missing")
+        comb += parts[i]
+    hex_bytes = _b64_bytes(comb)
+    rev = "".join(chr(int(chr(hex_bytes[i]) + chr(hex_bytes[i + 1]), 16) & 255)
+                  for i in range(0, len(hex_bytes) - 1, 2))
+    text = _b64_bytes(rev[::-1]).decode('utf-8', errors='strict')
+    return _require_html(text, "BJ_Devs")
+
+# ── TDX / HTMLOFFUSCATORPRO (RC4) ──────────────────────
+def detect_tdx(html: str) -> bool:
+    return re.search(r'@HTMLOFFUSCATORPRO_BOT', html, re.I) is not None or (
+        re.search(r"var\s+_p1\s*=\s*'[A-Za-z0-9+/=]{100,}'", html) is not None
+        and re.search(r"var\s+_p2\s*=\s*'", html) is not None
+        and re.search(r'new\s+Function\(\s*_payload\s*\)', html) is not None)
+
+def decode_tdx(html: str) -> str:
+    p1 = re.search(r"var\s+_p1\s*=\s*'([A-Za-z0-9+/=]*)'", html)
+    p2 = re.search(r"var\s+_p2\s*=\s*'([A-Za-z0-9+/=]*)'", html)
+    if not (p1 and p2):
+        raise ValueError("TDX _p1/_p2 not found")
+    code = _b64_bytes(p1.group(1) + p2.group(1)).decode('utf-8', errors='replace')
+    tm = re.search(r'\[TOKEN:\s*([A-Za-z0-9]{16})\]', code) or \
+        re.search(r'\[TOKEN:\s*([A-Za-z0-9]{16})\]', html)
+    if not tm:
+        raise ValueError("TDX TOKEN not found")
+    key = tm.group(1)
+    am = re.search(r'var\s+_A\s*=\s*\[([\d,\s]+)\]', code)
+    if not am:
+        raise ValueError("TDX _A table not found")
+    nums = [int(x) for x in am.group(1).split(',') if x.strip()]
+    data = bytearray(int(chr(nums[i]) + chr(nums[i + 1]), 16) & 255
+                     for i in range(0, len(nums) - 1, 2))
+    S = list(range(256)); j = 0
+    for i in range(256):
+        j = (j + S[i] + ord(key[i % len(key)])) & 255
+        S[i], S[j] = S[j], S[i]
+    a = b = 0
+    for y in range(len(data)):
+        a = (a + 1) & 255; b = (b + S[a]) & 255
+        S[a], S[b] = S[b], S[a]
+        data[y] ^= S[(S[a] + S[b]) & 255]
+    pct = _b64_bytes(data.decode('latin-1')).decode('latin-1')
+    return _require_html(_urlparse.unquote(pct), "TDX")
+
+# ── HABIB V2 ───────────────────────────────────────────
+_HABIB_BUILTIN = ["\u274c","\u00a7","7","g","i","t","\U0001f3af","c","\u00a3","+","p","%","\u221e","8","6","x","\u03b8","\u00f7","\u00a5","4","b","m","_","d","\U0001f975","-","j","=","\u2260","&","y","h","5","\u03bb","\u26a1","9","s","\u20ac","f","\u03bc","\U0001f525","l","r","u","n","\U0001f47f","o","k","\U0001f480","\u20b9","^","2","z","a","\U0001f512","q","~","\u03c0","w","3","1","0","v","\u03a9"]
+
+def detect_habib_v2(html: str) -> bool:
+    return '_pData' in html and '_symMap' in html
+
+def decode_habib_v2(html: str) -> str:
+    m = re.search(r'_pData\s*=\s*"((?:[^"\\]|\\[\s\S])*)"', html) or \
+        re.search(r"_pData\s*=\s*'((?:[^'\\]|\\[\s\S])*)'", html)
+    if not m:
+        raise ValueError("HABIB V2 _pData not found")
+    p_data = _js_unescape_str(m.group(1))
+    def seed(name, default):
+        mm = re.search(name + r'\s*=\s*(\d+)', html)
+        return int(mm.group(1)) if mm else default
+    s_a, s_b, s_c = seed('_sA', 162), seed('_sB', 45), seed('_sC', 38)
+    emj = _parse_symbol_list(html) or _HABIB_BUILTIN
+    sym = {emj[i]: _STD_B64[i] for i in range(min(len(emj), 64))}
+    sym["\u2022"] = "="
+    raw_b64 = "".join(sym.get(ch, ch if ch in _STD_B64 else '') for ch in p_data)
+    bin_bytes = _b64_bytes(raw_b64)
+    out = bytearray(len(bin_bytes))
+    cur_a, cur_b = s_a, s_b
+    for k, val in enumerate(bin_bytes):
+        val = (val ^ (k & 255)) & 255
+        val = (val - cur_b + 256) & 255
+        val = (val ^ cur_a) & 255
+        out[k] = val
+        cur_a = (cur_a * 3 + s_c) & 255
+        cur_b = (cur_b + 19) & 255
+    return _require_html(bytes(out).decode('utf-8', errors='strict'), "HABIB V2")
+
+# ── Shadow VM ──────────────────────────────────────────
+def detect_shadow_vm(html: str) -> bool:
+    return re.search(r"var\s+_a\s*=\s*'[A-Za-z0-9+/=]{100,}'", html) is not None \
+        and re.search(r'new\s+Function\(\s*_code\s*\)', html) is not None
+
+def decode_shadow_vm(html: str) -> str:
+    got = {k: v for k, v in re.findall(r"var\s+_([abc])\s*=\s*'([A-Za-z0-9+/=]+)'", html)}
+    joined = got.get('a', '') + got.get('b', '') + got.get('c', '')
+    if not joined:
+        raise ValueError("Shadow VM payload strings not found")
+    code = _b64_bytes(joined).decode('utf-8', errors='replace')
+    bc_m = re.search(r'var\s+_bytecode\s*=\s*\[([\d,\s]+)\]', code)
+    if not bc_m:
+        return _require_html(code, "Shadow VM")
+    def const(name):
+        mm = re.search(r'var\s+' + name + r'\s*=\s*(\d+)', code)
+        if not mm:
+            raise ValueError(f"Shadow VM {name} not found")
+        return int(mm.group(1))
+    k1, k2 = const('_K1'), const('_K2')
+    rot, roll, salt = const('_ROT'), const('_ROLL_STEP'), const('_XOR_SALT')
+    bc = [int(x) for x in bc_m.group(1).split(',') if x.strip()]
+    def ror8(v, r):
+        r %= 8
+        return ((v >> r) | (v << (8 - r))) & 255 if r else v & 255
+    stack, out, ip, rolling = [], [], 0, salt & 255
+    guard = 0
+    while ip < len(bc) and guard < len(bc) + 32:
+        guard += 1
+        op = bc[ip]; ip += 1
+        if op == 0x1A:
+            if ip >= len(bc): break
+            stack.append(bc[ip] & 255); ip += 1
+        elif op == 0x2B:
+            if stack: stack.append((stack.pop() ^ k2) & 255)
+        elif op == 0x3C:
+            if stack:
+                stack.append((ror8(stack.pop(), rot) ^ ((k1 + rolling) & 255)) & 255)
+                rolling = (rolling + roll) & 255
+        elif op == 0x4D:
+            if stack: out.append(stack.pop() & 255)
+        else:
+            break
+    b64 = bytes(out).decode('latin-1')
+    text = _b64_bytes(b64).decode('utf-8', errors='strict')
+    return _require_html(text, "Shadow VM")
+
+# ── Byte XOR Rolling ───────────────────────────────────
+def detect_byte_xor(html: str) -> bool:
+    return re.search(r'\b_k\s*=\s*\d+', html) is not None \
+        and re.search(r'\b_s\s*=\s*\d+', html) is not None \
+        and re.search(r'\b_b\s*=\s*\[[\d,\s]{50,}\]', html) is not None
+
+def _decode_xor_block(code: str):
+    k_m = re.search(r'\b_k\s*=\s*(\d+)', code)
+    s_m = re.search(r'\b_s\s*=\s*(\d+)', code)
+    b_m = re.search(r'\b_b\s*=\s*\[([\d,\s]+)\]', code)
+    if not (k_m and s_m and b_m):
+        raise ValueError("Byte XOR _k/_s/_b not found")
+    mask_m = re.search(r'\(\s*_v\s*&\s*(\d+)\s*\)', code)
+    mask = int(mask_m.group(1)) if mask_m else 7
+    k = int(k_m.group(1)) & 255
+    s = int(s_m.group(1)) & 255
+    values = [int(x) for x in b_m.group(1).split(',') if x.strip()]
+    out = bytearray(len(values))
+    for i, value in enumerate(values):
+        v = (value ^ k) & 255
+        out[i] = v
+        k = (k + s + (v & mask)) & 255
+    text = bytes(out).decode('utf-8', errors='replace')
+    if len(text) < 10 or text.count('\ufffd') > len(text) * 0.02:
+        raise ValueError("Byte XOR garbage output")
+    sink = 'style' if re.search(r"createElement\(\s*['\"]style['\"]\s*\)", code) else 'script'
+    return text, sink
+
+def decode_byte_xor(html: str) -> str:
+    count = 0
+    def repl(m):
+        nonlocal count
+        attrs, body = m.group(1), m.group(2)
+        if not (re.search(r'\b_k\s*=\s*\d+', body) and re.search(r'\b_b\s*=\s*\[[\d,\s]{50,}\]', body)):
+            return m.group(0)
+        try:
+            text, sink = _decode_xor_block(body)
+        except Exception:
+            return m.group(0)
+        count += 1
+        if sink == 'style':
+            return "<style>\n" + text + "\n</style>"
+        return f"<script{attrs}>\n" + re.sub(r'</(script)', r'<\\/\1', text, flags=re.I) + "\n</script>"
+    out = _SCRIPT_RX.sub(repl, html)
+    if count:
+        return _require_html(out, "Byte XOR Rolling")
+    text, _sink = _decode_xor_block(html)
+    return _require_html(text, "Byte XOR Rolling")
+
+# ── XOR + Base64 loader (K/D) ──────────────────────────
+def detect_xor_b64(html: str) -> bool:
+    return re.search(r'charCodeAt\(\s*\w+\s*\)\s*\^\s*\w+\s*\[\s*\w+\s*%\s*\w+\.length\s*\]', html) is not None \
+        and re.search(r'var\s+\w+\s*=\s*\[[\d,\s]{20,}\]', html) is not None \
+        and re.search(r'document\.write\s*\(', html) is not None
+
+def decode_xor_b64(html: str) -> str:
+    km = re.search(r'var\s+\w+\s*=\s*\[([\d,\s]{20,})\]', html)
+    am = re.search(r'atob\(\s*(\w+)\s*\)', html)
+    if not (km and am):
+        raise ValueError("XOR+Base64 key array or data variable not found")
+    dm = re.search(r'var\s+' + re.escape(am.group(1)) + r'\s*=\s*"([A-Za-z0-9+/=]+)"', html) or \
+        re.search(r"var\s+" + re.escape(am.group(1)) + r"\s*=\s*'([A-Za-z0-9+/=]+)'", html)
+    if not dm:
+        raise ValueError("XOR+Base64 data string not found")
+    key = [int(x) for x in km.group(1).split(',') if x.strip()]
+    data = bytearray(_b64_bytes(dm.group(1)))
+    for i in range(len(data)):
+        data[i] ^= key[i % len(key)] & 255
+    return _require_html(bytes(data).decode('utf-8', errors='strict'), "XOR + Base64")
+
+# ── BD AKASH reversed Base64 pieces ────────────────────
+def detect_rev_b64(html: str) -> bool:
+    return re.search(r"\.split\(\s*'\|'\s*\)", html) is not None \
+        and '.reverse()' in html and 'eval' in html \
+        and re.search(r"var\s+\w+\s*=\s*'[A-Za-z0-9+/=|]{100,}'\s*\.split\(\s*'\|'\s*\)", html) is not None
+
+def decode_rev_b64(html: str) -> str:
+    count = 0
+    def repl(m):
+        nonlocal count
+        attrs, body = m.group(1), m.group(2)
+        if re.search(r'\bsrc\s*=', attrs, re.I):
+            return m.group(0)
+        mm = re.search(r"var\s+\w+\s*=\s*'([A-Za-z0-9+/=|]{100,})'\s*\.split\(\s*'\|'\s*\)", body)
+        if not mm or '.reverse()' not in body or 'eval' not in body:
+            return m.group(0)
+        try:
+            joined = "".join(p[::-1] for p in mm.group(1).split('|'))
+            text = _b64_bytes(joined).decode('utf-8', errors='strict')
+        except Exception:
+            return m.group(0)
+        count += 1
+        return f"<script{attrs}>\n" + re.sub(r'</(script)', r'<\\/\1', text, flags=re.I).strip() + "\n</script>"
+    out = _SCRIPT_RX.sub(repl, html)
+    if not count:
+        raise ValueError("BD AKASH reversed-base64 loader not found")
+    return _require_html(out, "BD AKASH")
+
+# ── html-code-generator (document.write(unescape)) ─────
+def detect_unescape_write(html: str) -> bool:
+    return re.search(r"document\.write(?:ln)?\s*\(\s*(?:unescape|decodeURIComponent)\s*\(\s*['\"]%3C", html, re.I) is not None
+
+def decode_unescape_write(html: str) -> str:
+    blocks = 0
+    def repl(m):
+        nonlocal blocks
+        body = m.group(2)
+        pieces, matched = [], False
+        for om in re.finditer(r"document\.write(?:ln)?\s*\(\s*(unescape|decodeURIComponent)\s*\(\s*(['\"])", body):
+            q = om.group(2); i = j = om.end()
+            while j < len(body) and body[j] != q:
+                if body[j] == '\\': j += 1
+                j += 1
+            if j >= len(body):
+                break
+            raw = body[i:j]
+            if '\\' in raw:
+                raw = _js_unescape_str(raw)
+            try:
+                txt = _urlparse.unquote(raw) if om.group(1) == 'decodeURIComponent' \
+                    else _urlparse.unquote_to_bytes(raw).decode('utf-8', errors='replace')
+            except Exception:
+                txt = _urlparse.unquote(raw)
+            pieces.append(txt); matched = True
+        if not matched:
+            return m.group(0)
+        blocks += 1
+        return "".join(pieces)
+    out = _SCRIPT_RX.sub(repl, html)
+    if not blocks:
+        raise ValueError("html-code-generator loader not found")
+    return _require_html(out, "html-code-generator")
+
+# ── s-eto tags ─────────────────────────────────────────
+def detect_s_eto(html: str) -> bool:
+    return '<s-eto' in html.lower()
+
+def _decode_hex_escapes(val: str) -> str:
+    # CSS content values in s-eto rules are \XXXXXX hex escapes.
+    def repl(m):
+        try:
+            return chr(int(m.group(1), 16))
+        except Exception:
+            return m.group(0)
+    return re.sub(r'\\([0-9a-fA-F]{1,6})\s?', repl, val)
+
+def decode_s_eto(html: str) -> str:
+    rules = {}
+    for style in re.finditer(r'<style[^>]*>([\s\S]*?)</style>', html, re.I):
+        for rm in re.finditer(r'#([a-zA-Z0-9_-]+)\s*::?\s*before\s*\{\s*content\s*:\s*([^;}]+)\s*;?\s*\}',
+                              style.group(1), re.I):
+            val = rm.group(2).strip().strip('\'"')
+            rules[rm.group(1)] = _decode_hex_escapes(val)
+    if not rules:
+        raise ValueError("s-eto rules not found")
+    replaced = 0
+    def repl(m):
+        nonlocal replaced
+        id_m = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', m.group(0), re.I)
+        if id_m and id_m.group(1) in rules:
+            replaced += 1
+            return _html_mod.escape(rules[id_m.group(1)])
+        return ''
+    out = re.sub(r'<s-eto\b[^>]*>[\s\S]*?</s-eto\s*>|<s-eto\b[^>]*/>', repl, html, flags=re.I)
+    out = re.sub(r'<style[^>]*>[\s\S]*?s-eto[\s\S]*?</style>', '', out, flags=re.I)
+    if not replaced:
+        raise ValueError("s-eto tags not replaced")
+    return _require_html(out, "s-eto")
+
+# ── Eval/atob unwrap ───────────────────────────────────
+_EVAL_ATOB_RX = re.compile(
+    r"^\s*(?:\(\s*0\s*,\s*)?eval\)?\s*\(\s*(?:(?:decodeURIComponent|escape|unescape)\s*\(\s*)*"
+    r"(?:window\.)?atob\s*\(\s*(['\"])([A-Za-z0-9+/=\s]+)\1\s*\)[\s)]*;?\s*$")
+
+def detect_eval_atob(html: str) -> bool:
+    return any(_EVAL_ATOB_RX.match(m.group(2))
+               for m in _SCRIPT_RX.finditer(html)
+               if not re.search(r'\bsrc\s*=', m.group(1), re.I))
+
+def decode_eval_atob(html: str) -> str:
+    total = 0
+    for _pass in range(5):
+        count = 0
+        def repl(m):
+            nonlocal count
+            attrs, body = m.group(1), m.group(2)
+            if re.search(r'\bsrc\s*=', attrs, re.I):
+                return m.group(0)
+            mm = _EVAL_ATOB_RX.match(body)
+            if not mm:
+                return m.group(0)
+            try:
+                text = _b64_bytes(re.sub(r'\s+', '', mm.group(2))).decode('utf-8', errors='strict')
+            except Exception:
+                return m.group(0)
+            count += 1
+            return f"<script{attrs}>\n" + re.sub(r'</(script)', r'<\\/\1', text, flags=re.I).strip() + "\n</script>"
+        html = _SCRIPT_RX.sub(repl, html)
+        total += count
+        if not count:
+            break
+    if not total:
+        raise ValueError("eval/atob layer not found")
+    return _require_html(html, "Eval/atob")
+
+# Registry: (detect, decode, method name, stats key, progress title)
+# Order matters: highly specific signatures first; generic script-layer
+# unwrappers last, before RDX/Server. Failures fall through (see _do_decode).
+_EXTRA_ENGINES = [
+    (detect_gz_json,       decode_gz_json,       "gz JSON Engine",            "gz_json",       "𝗚𝗭  𝗝𝗦𝗢𝗡  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_bj_devs,       decode_bj_devs,       "BJ_Devs Engine",            "bj_devs",       "𝗕𝗝_𝗗𝗘𝗩𝗦  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_tdx,           decode_tdx,           "TDX Engine",                "tdx",           "𝗧𝗗𝗫  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_habib_v2,      decode_habib_v2,      "HABIB V2 Engine",           "habib_v2",      "𝗛𝗔𝗕𝗜𝗕  𝗩𝟮  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_shadow_vm,     decode_shadow_vm,     "Shadow VM Engine",          "shadow_vm",     "𝗦𝗛𝗔𝗗𝗢𝗪  𝗩𝗠  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_byte_xor,      decode_byte_xor,      "Byte XOR Rolling Engine",   "byte_xor",      "𝗕𝗬𝗧𝗘  𝗫𝗢𝗥  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_xor_b64,       decode_xor_b64,       "XOR + Base64 Engine",       "xor_b64",       "𝗫𝗢𝗥  𝗕𝗔𝗦𝗘𝟲𝟰  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_rev_b64,       decode_rev_b64,       "BD AKASH Engine",           "bd_akash",      "𝗕𝗗  𝗔𝗞𝗔𝗦𝗛  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_unescape_write, decode_unescape_write, "html-code-generator Engine", "html_codegen", "𝗛𝗧𝗠𝗟  𝗖𝗢𝗗𝗘𝗚𝗘𝗡  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_s_eto,         decode_s_eto,         "s-eto Engine",              "s_eto",         "𝗦-𝗘𝗧𝗢  𝗘𝗡𝗚𝗜𝗡𝗘"),
+    (detect_eval_atob,     decode_eval_atob,     "Eval/atob Engine",          "eval_atob",     "𝗘𝗩𝗔𝗟  𝗔𝗧𝗢𝗕  𝗘𝗡𝗚𝗜𝗡𝗘"),
+]
+
+# ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
 def detect_rdx(html: str) -> bool:
@@ -831,7 +1248,9 @@ async def _decode_start(update, context):
         f"{RULE}\n"
         f"{_section('𝗔𝗨𝗧𝗢-𝗗𝗘𝗧𝗘𝗖𝗧𝗦')}\n"
         "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
-        "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server"
+        "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server\n"
+        "◈  HABIB V2  ·  Shadow VM  ·  TDX  ·  BJ_Devs\n"
+        "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑"
     )
 
 _PK_STEPS = ["Detect encryption type", "Decrypt bytes",
@@ -973,6 +1392,35 @@ async def _do_decode(update, context, doc, fname):
                 screenshot = await take_screenshot(out_path)
                 db["stats"]["base_777"] = db["stats"].get("base_777", 0) + 1
 
+            # ── EXTRA ENGINES (SHAFIN additions, static) ──────────
+            elif any(detect(raw) for detect, *_ in _EXTRA_ENGINES):
+                for detect, decode, name, key, title in _EXTRA_ENGINES:
+                    if not detect(raw):
+                        continue
+                    await _anim_edit(msg, _progress_text(title, _GENERIC_STEPS, 1, 45))
+                    await asyncio.sleep(FRAME)
+                    try:
+                        decoded = decode(raw)
+                    except Exception as extra_e:
+                        logger.warning(f"{name} failed ({extra_e}), trying next engine")
+                        decoded = None
+                        continue
+                    method = name
+                    db["stats"][key] = db["stats"].get(key, 0) + 1
+                    break
+                if decoded is None:
+                    # Every matching extra decoder failed: Server safety net.
+                    task = asyncio.create_task(render_html(in_path))
+                    decoded, screenshot = await _wait_with_progress(
+                        msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                    method = "Server Engine (fallback)"
+                    db["stats"]["server"] = db["stats"].get("server", 0) + 1
+                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
+                if screenshot is None:
+                    await _anim_edit(msg, _progress_text(
+                        "𝗗𝗘𝗖𝗢𝗗𝗘  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘", _GENERIC_STEPS, 3, 95))
+                    screenshot = await take_screenshot(out_path)
+
             # ── ENGINE 6: RDX v7.1 ────────────────────────────────
             elif detect_rdx(raw):
                 rdx_task = asyncio.create_task(decode_rdx(in_path, out_path))
@@ -1092,7 +1540,18 @@ async def _dev_info(update, context):
         "◈  BASE 777     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  TMS CYBER    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  RDX v7.1     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
+        "◈  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  HABIB V2     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  Shadow VM    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  TDX          ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  BJ_Devs      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  Byte XOR     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  XOR + Base64 ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  gz JSON      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  BD AKASH     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  CodeGen      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  s-eto        ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -1118,7 +1577,18 @@ async def _bot_status(update, context):
         f"◈  𝟎𝟒  BASE 777   ╌  <b>{_digits(db['stats'].get('base_777',0))}</b>\n"
         f"◈  𝟎𝟓  TMS CYBER  ╌  <b>{_digits(db['stats'].get('tms_cyber',0))}</b>\n"
         f"◈  𝟎𝟔  RDX v7.1   ╌  <b>{_digits(db['stats'].get('rdx',0))}</b>\n"
-        f"◈  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n\n"
+        f"◈  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n"
+        f"◈  𝟎𝟖  HABIB V2   ╌  <b>{_digits(db['stats'].get('habib_v2',0))}</b>\n"
+        f"◈  𝟎𝟗  Shadow VM  ╌  <b>{_digits(db['stats'].get('shadow_vm',0))}</b>\n"
+        f"◈  𝟏𝟎  TDX        ╌  <b>{_digits(db['stats'].get('tdx',0))}</b>\n"
+        f"◈  𝟏𝟏  BJ_Devs    ╌  <b>{_digits(db['stats'].get('bj_devs',0))}</b>\n"
+        f"◈  𝟏𝟐  Byte XOR   ╌  <b>{_digits(db['stats'].get('byte_xor',0))}</b>\n"
+        f"◈  𝟏𝟑  XOR+Base64 ╌  <b>{_digits(db['stats'].get('xor_b64',0))}</b>\n"
+        f"◈  𝟏𝟒  gz JSON    ╌  <b>{_digits(db['stats'].get('gz_json',0))}</b>\n"
+        f"◈  𝟏𝟓  BD AKASH   ╌  <b>{_digits(db['stats'].get('bd_akash',0))}</b>\n"
+        f"◈  𝟏𝟔  CodeGen    ╌  <b>{_digits(db['stats'].get('html_codegen',0))}</b>\n"
+        f"◈  𝟏𝟕  s-eto      ╌  <b>{_digits(db['stats'].get('s_eto',0))}</b>\n"
+        f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"
