@@ -116,20 +116,49 @@ def _ensure_banner_assets():
     except Exception as e:
         logger.warning(f"Banner asset setup failed: {e}")
 
+def _banner_sha256(gif_path):
+    try:
+        with open(gif_path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except Exception:
+        return None
+
 async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
-    """Send the animated GIF banner with caption; fall back to text only."""
+    """Send the animated GIF banner with caption; fall back to text only.
+
+    Cache is hash-aware: banner_file_ids[key] = {"file_id": ..., "sha256": ...}.
+    A legacy plain-string entry, or a sha256 that no longer matches the GIF
+    on disk (banner was replaced by an update), is treated as stale and the
+    new file is re-uploaded once, then re-cached. The stale file_id is kept
+    only as a last-resort fallback if the re-upload itself fails.
+    """
     _ensure_banner_assets()
     cache = db.setdefault("banner_file_ids", {})
-    cached = cache.get(key)
+    entry = cache.get(key)
     gif_path = os.path.join(ASSETS_DIR, _BANNERS[key])
+    gif_exists = os.path.exists(gif_path)
+    current_sha = _banner_sha256(gif_path) if gif_exists else None
+    cached_id = None
+    cache_valid = False
+    if isinstance(entry, dict):
+        cached_id = entry.get("file_id")
+        cache_valid = bool(cached_id) and entry.get("sha256") == current_sha
+    elif isinstance(entry, str) and entry:
+        cached_id = entry  # legacy format: unknown version, force re-upload
+    # attempts: ("cache", file_id) or ("file", path), in order
     attempts = []
-    if cached:
-        attempts.append(cached)
-    if os.path.exists(gif_path):
-        attempts.append(gif_path)
-    for attempt in attempts:
+    if cache_valid:
+        attempts.append(("cache", cached_id))
+        if gif_exists:
+            attempts.append(("file", gif_path))
+    else:
+        if gif_exists:
+            attempts.append(("file", gif_path))
+        if cached_id:
+            attempts.append(("cache", cached_id))
+    for kind, attempt in attempts:
         try:
-            if attempt == gif_path:
+            if kind == "file":
                 with open(gif_path, "rb") as f:
                     msg = await bot.send_animation(
                         chat_id, animation=f, caption=caption,
@@ -140,13 +169,17 @@ async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
                     parse_mode=ParseMode.HTML, reply_markup=reply_markup)
             anim = getattr(msg, "animation", None)
             file_id = getattr(anim, "file_id", None)
-            if file_id and cache.get(key) != file_id:
-                cache[key] = file_id
-                save_db(db)
+            if file_id and kind == "file":
+                new_entry = {"file_id": file_id, "sha256": current_sha}
+                if cache.get(key) != new_entry:
+                    cache[key] = new_entry
+                    save_db(db)
+            elif file_id and not cache_valid and kind == "cache":
+                pass  # stale fallback worked; keep entry so next send retries upload
             return msg
         except Exception as e:
             logger.warning(f"Banner send failed ({key}): {e}")
-            if attempt == cached:
+            if kind == "cache" and cache_valid:
                 cache.pop(key, None)
                 save_db(db)
     return await bot.send_message(
