@@ -67,14 +67,16 @@ def _bar(pct):
     filled = round(pct / 10)
     return "▰" * filled + "▱" * (10 - filled)
 
-def _progress_text(engine, steps, cur, pct):
-    lines = [_title(engine, "⟁"), "",
-             f"⟁  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
+def _progress_text(engine, steps, cur, pct, symbol="⟁", footer=None):
+    lines = [_title(engine, symbol), "",
+             f"{symbol}  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
     for i, label in enumerate(steps):
         mark = "✓" if i < cur else ("●" if i == cur else "○")
         suffix = "…" if i == cur else ""
         lines.append(f"{mark}  {_mono(label)}{suffix}")
     lines += ["", RULE]
+    if footer:
+        lines.append(footer)
     return "\n".join(lines)
 
 async def _reply_html(message, text, **kwargs):
@@ -363,44 +365,94 @@ def ban_text(uid):
         "➤  𝙲𝚘𝚗𝚝𝚊𝚌𝚝 𝚝𝚑𝚎 𝙾𝚠𝚗𝚎𝚛 𝚠𝚒𝚝𝚑 𝚢𝚘𝚞𝚛 𝙸𝙳."
     )
 
+# Screenshot/render timeouts: generous ceiling (slow pages/fonts on the
+# paid VPS) but a preview failure must NEVER fail a successful decode.
+SCREENSHOT_TIMEOUT_MS = 90000
+PAGE_TIMEOUT_MS = 90000
+FONT_WAIT_MS = 4000
+
+async def _wait_fonts_capped(page):
+    """Wait for webfonts, but never stall on them (font loading was the
+    30s screenshot timeout in the wild)."""
+    try:
+        await page.evaluate(
+            """(ms) => Promise.race([
+                 document.fonts ? document.fonts.ready : Promise.resolve(),
+                 new Promise(r => setTimeout(r, ms))])""",
+            FONT_WAIT_MS)
+    except Exception:
+        pass
+
+async def _page_screenshot(page):
+    await _wait_fonts_capped(page)
+    return await page.screenshot(
+        full_page=True, type="png",
+        timeout=SCREENSHOT_TIMEOUT_MS, animations="disabled")
+
 async def render_html(path):
+    """Server engine: render is the decode mechanism, so a render failure
+    is a real decode failure — but the screenshot is only a preview, so
+    its failure returns screenshot=None instead of raising."""
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-setuid-sandbox"])
-        context = await browser.new_context(viewport={"width": 1280, "height": 800})
-        page    = await context.new_page()
-        await page.goto(f"file://{os.path.abspath(path)}", wait_until="networkidle", timeout=30000)
-        await asyncio.sleep(3)
-        html       = await page.evaluate("() => document.documentElement.outerHTML")
-        screenshot = await page.screenshot(full_page=True, type="png")
-        await browser.close()
+        try:
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            page    = await context.new_page()
+            # domcontentloaded, not networkidle: ads/fonts/trackers can keep
+            # the network busy forever and stall the decode.
+            await page.goto(f"file://{os.path.abspath(path)}",
+                            wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            try:
+                await page.wait_for_load_state("load", timeout=5000)
+            except Exception:
+                pass
+            await asyncio.sleep(2)
+            html = await page.evaluate("() => document.documentElement.outerHTML")
+            try:
+                screenshot = await _page_screenshot(page)
+            except Exception as e:
+                logger.warning(f"Preview screenshot failed (decode ok): {e}")
+                screenshot = None
+        finally:
+            await browser.close()
     return html, screenshot
 
 async def take_screenshot(html_path):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-setuid-sandbox"])
-        context = await browser.new_context(viewport={"width": 1280, "height": 800})
+        try:
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
 
-        # A decoded file may still contain third-party scripts or an embedded
-        # redirect.  Screenshots must render the decoded artifact only; they
-        # must never turn a successful RDX decode into another server render.
-        async def block_external(route):
-            url = route.request.url.lower()
-            if url.startswith(("http://", "https://", "ws://", "wss://")):
-                await route.abort()
-            else:
-                await route.continue_()
+            # A decoded file may still contain third-party scripts or an embedded
+            # redirect.  Screenshots must render the decoded artifact only; they
+            # must never turn a successful decode into another server render.
+            async def block_external(route):
+                url = route.request.url.lower()
+                if url.startswith(("http://", "https://", "ws://", "wss://")):
+                    await route.abort()
+                else:
+                    await route.continue_()
 
-        await context.route("**/*", block_external)
-        page = await context.new_page()
-        await page.goto(
-            f"file://{os.path.abspath(html_path)}",
-            wait_until="domcontentloaded",
-            timeout=30000,
-        )
-        await asyncio.sleep(2)
-        screenshot = await page.screenshot(full_page=True, type="png")
-        await browser.close()
+            await context.route("**/*", block_external)
+            page = await context.new_page()
+            await page.goto(
+                f"file://{os.path.abspath(html_path)}",
+                wait_until="domcontentloaded",
+                timeout=PAGE_TIMEOUT_MS,
+            )
+            await asyncio.sleep(1)
+            screenshot = await _page_screenshot(page)
+        finally:
+            await browser.close()
     return screenshot
+
+async def _safe_screenshot(html_path):
+    """Preview screenshot that can never fail a successful decode."""
+    try:
+        return await take_screenshot(html_path)
+    except Exception as e:
+        logger.warning(f"Preview screenshot failed (decode ok): {e}")
+        return None
 
 # ══════════════════════════════════════════════════════
 #   PHPKOBO ENGINE  (unchanged logic)
@@ -773,12 +825,13 @@ def decode_tms_cyber(html: str) -> str:
     return decoded.strip() + "\n"
 
 
-_TMS_STEPS = ["Decoding TMS CYBER payload", "Saving decoded file",
-              "Capturing screenshot", "Sending result"]
+_TMS_STEPS = ["Read TMS symbol map", "Reverse Base64 layers",
+              "XOR shift decrypt", "Save decoded file"]
 
 def _tms_cyber_msg(step):
-    pct = [35, 70, 88, 100][min(step, 3)]
-    return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥", _TMS_STEPS, step, pct)
+    pct = [30, 55, 80, 100][min(step, 3)]
+    return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _TMS_STEPS, step, pct,
+                          symbol="⛨", footer="◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS 7-Layer Cipher")
 
 # ══════════════════════════════════════════════════════
 #   EXTRA ENGINES  (ported from SHAFIN PREMIUM DECODER;
@@ -1286,38 +1339,122 @@ async def _decode_start(update, context):
         "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑"
     )
 
-_PK_STEPS = ["Detect encryption type", "Decrypt bytes",
-             "Save output", "Capture screenshot"]
-_RDX_STEPS = ["Detect encryption type", "Decode layers",
-              "Save output", "Capture screenshot"]
-_SERVER_STEPS = ["Detect encryption type", "Render page",
-                 "Read HTML", "Finalize output"]
+# ── Per-engine progress messages ─────────────────────────────────────
+# Every engine has its OWN message: distinct symbol, title, step labels
+# and footer (the old per-engine system), in the current Unicode-symbol
+# + font style. key -> (title, symbol, steps, footer)
+_ENGINE_UI = {
+    "phpkobo":   ("𝗣𝗛𝗣𝗞𝗢𝗕𝗢  𝗘𝗡𝗚𝗜𝗡𝗘", "⟡",
+                  ["Detect phpkobo payload", "Unwrap Function layer",
+                   "Decrypt bytes", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  phpkobo"),
+    "tms_cyber": ("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⛨",
+                  ["Read TMS symbol map", "Reverse Base64 layers",
+                   "XOR shift decrypt", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS 7-Layer Cipher"),
+    "custom":    ("𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
+                  ["Read HB cipher wrapper", "XOR decrypt payload",
+                   "Clean nested scripts", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HB ENC V1"),
+    "samrat_mc": ("𝗦𝗔𝗠𝗥𝗔𝗧  𝗠𝗖  𝗘𝗡𝗚𝗜𝗡𝗘", "♛",
+                  ["Read SAMRAT payload", "Derive key (KDF)",
+                   "Decrypt blob layers", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  SAMRAT MC"),
+    "base_777":  ("𝗕𝗔𝗦𝗘  𝟳𝟳𝟳  𝗘𝗡𝗚𝗜𝗡𝗘", "⧉",
+                  ["Detect BASE 777 layers", "Decode 777 payload",
+                   "Rebuild HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  BASE 777"),
+    "gz_json":   ("𝗚𝗭  𝗝𝗦𝗢𝗡  𝗘𝗡𝗚𝗜𝗡𝗘", "◈",
+                  ["Read gz JSON payload", "Inflate gzip stream",
+                   "Parse JSON wrapper", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  gz JSON"),
+    "bj_devs":   ("𝗕𝗝_𝗗𝗘𝗩𝗦  𝗘𝗡𝗚𝗜𝗡𝗘", "⌘",
+                  ["Locate BJ_Devs payload", "Reverse transform",
+                   "Rebuild HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  BJ_Devs"),
+    "tdx":       ("𝗧𝗗𝗫  𝗘𝗡𝗚𝗜𝗡𝗘", "⍟",
+                  ["Read _p1/_p2 payload", "RC4 decrypt layers",
+                   "Strip token wrapper", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HTMLOFFUSCATORPRO"),
+    "habib_v2":  ("𝗛𝗔𝗕𝗜𝗕  𝗩𝟮  𝗘𝗡𝗚𝗜𝗡𝗘", "✦",
+                  ["Read _pData / _symMap", "Derive sA sB sC seeds",
+                   "Map symbols to bytes", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HABIB V2 Cipher"),
+    "shadow_vm": ("𝗦𝗛𝗔𝗗𝗢𝗪  𝗩𝗠  𝗘𝗡𝗚𝗜𝗡𝗘", "⬣",
+                  ["Load VM bytecode", "Run stack VM",
+                   "Collect output HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Shadow VM"),
+    "byte_xor":  ("𝗕𝗬𝗧𝗘  𝗫𝗢𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⫸",
+                  ["Read _k _s _b arrays", "Rolling XOR decrypt",
+                   "Rebuild HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Byte XOR Rolling"),
+    "xor_b64":   ("𝗫𝗢𝗥  𝗕𝗔𝗦𝗘𝟲𝟰  𝗘𝗡𝗚𝗜𝗡𝗘", "⬡",
+                  ["Read K / D pair", "Base64 decode data",
+                   "XOR with key", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  XOR + Base64"),
+    "bd_akash":  ("𝗕𝗗  𝗔𝗞𝗔𝗦𝗛  𝗘𝗡𝗚𝗜𝗡𝗘", "➤",
+                  ["Reverse AKASH payload", "Base64 decode",
+                   "Rebuild HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  BD AKASH"),
+    "html_codegen": ("𝗛𝗧𝗠𝗟  𝗖𝗢𝗗𝗘𝗚𝗘𝗡  𝗘𝗡𝗚𝗜𝗡𝗘", "⸻",
+                  ["Find unescape payload", "Unescape document.write",
+                   "Rebuild HTML", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  html-code-generator"),
+    "s_eto":     ("𝗦-𝗘𝗧𝗢  𝗘𝗡𝗚𝗜𝗡𝗘", "✚",
+                  ["Scan s-eto tags", "Decode tag payloads",
+                   "Remove wrapper tags", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  s-eto Tags"),
+    "eval_atob": ("𝗘𝗩𝗔𝗟  𝗔𝗧𝗢𝗕  𝗘𝗡𝗚𝗜𝗡𝗘", "⟲",
+                  ["Find eval/atob layer", "Decode Base64 script",
+                   "Unwrap nested layers", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Eval/atob unwrap"),
+    "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
+                  ["Detect RDX layers", "Run RDX decoder",
+                   "Unwrap eval layers", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  RDX v7.1"),
+    "server":    ("𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "◆",
+                  ["Launch browser", "Render page",
+                   "Read decoded HTML", "Capture preview"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Server render"),
+}
+_ENGINE_PCTS = [25, 50, 80, 100]
+
+def _engine_msg(key, cur, pct=None):
+    title, symbol, steps, footer = _ENGINE_UI[key]
+    if pct is None:
+        pct = _ENGINE_PCTS[min(cur, len(steps) - 1)]
+    return _progress_text(title, steps, cur, pct, symbol=symbol, footer=footer)
+
+async def _play_engine(msg, key, indices):
+    """Play this engine's own animation frames (fast timing, full sequence)."""
+    for i in indices:
+        await _anim_edit(msg, _engine_msg(key, i))
+        await asyncio.sleep(FRAME)
+
+# Back-compat builders (distinct per engine, as before)
+_PK_STEPS = _ENGINE_UI["phpkobo"][2]
+_RDX_STEPS = _ENGINE_UI["rdx"][2]
+_SERVER_STEPS = _ENGINE_UI["server"][2]
 _GENERIC_STEPS = ["Analyze encryption", "Decode layers",
                   "Save output", "Capture screenshot"]
 
 def _pk_msg(cur):
-    return _progress_text("𝗣𝗛𝗣𝗞𝗢𝗕𝗢  𝗘𝗡𝗚𝗜𝗡𝗘", _PK_STEPS,
-                          cur, [30, 60, 85, 95][min(cur, 3)])
+    return _engine_msg("phpkobo", cur)
 
 def _rdx_msg(cur):
-    return _progress_text("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _RDX_STEPS,
-                          cur, [30, 60, 85, 95][min(cur, 3)])
+    return _engine_msg("rdx", cur)
 
 def _br_msg(idx):
-    pct = min(95, 15 + idx * 20)
-    step = min(3, idx)
-    return _progress_text("𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS, step, pct)
+    return _engine_msg("server", min(3, idx), pct=min(95, 15 + idx * 20))
 
-async def _wait_with_progress(msg, task, engine, steps):
-    """Animate progress frames while real work runs; never delays the task."""
+async def _wait_with_progress(msg, task, engine_key, steps=None):
+    """Animate this engine's own frames while real work runs; never delays it."""
     started = time.monotonic()
-    i = 0
     while not task.done():
         elapsed = time.monotonic() - started
         pct = min(95, 15 + int(elapsed * 18))
-        step = min(len(steps) - 1, int(pct / 30))
-        await _anim_edit(msg, _progress_text(engine, steps, step, pct))
-        i += 1
+        step = min(3, int(pct / 30))
+        await _anim_edit(msg, _engine_msg(engine_key, step, pct=pct))
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout=FRAME)
         except asyncio.TimeoutError:
@@ -1350,7 +1487,9 @@ async def _do_decode(update, context, doc, fname):
 
             decoded    = None
             screenshot = None
+            preview_done = False   # screenshot already attempted (Server path)
             method     = ""
+            engine_key = "server"
             tms_cyber = detect_tms_cyber(raw)
 
             if not (detect_base_777(raw) or detect_samrat_mc(raw) or tms_cyber):
@@ -1359,79 +1498,48 @@ async def _do_decode(update, context, doc, fname):
                     ["Receive file", "Analyze encryption", "Decode", "Send result"], 1, 30))
                 await asyncio.sleep(FRAME)
 
+            async def _static_engine(key, decode_fn, method_name, stats_key):
+                """Play this engine's own animation around a static decode."""
+                await _play_engine(msg, key, [0, 1])
+                result = decode_fn(raw)
+                await _play_engine(msg, key, [2])
+                with open(out_path, "w", encoding="utf-8") as f: f.write(result)
+                await _play_engine(msg, key, [3])
+                db["stats"][stats_key] = db["stats"].get(stats_key, 0) + 1
+                return result, method_name, key
+
             # ── ENGINE 1: phpkobo ──────────────────────────────────
             if detect_phpkobo(raw):
-                for step in range(3):
-                    await _anim_edit(msg, _pk_msg(step))
-                    await asyncio.sleep(FRAME)
-                decoded = decode_phpkobo(raw)
-                method  = "phpkobo Engine"
-                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                await _anim_edit(msg, _pk_msg(3))
-                screenshot = await take_screenshot(out_path)
-                db["stats"]["phpkobo"] = db["stats"].get("phpkobo", 0) + 1
+                decoded, method, engine_key = await _static_engine(
+                    "phpkobo", decode_phpkobo, "phpkobo Engine", "phpkobo")
 
             # ── ENGINE 2: TMS CYBER ───────────────────────────────
             # Keep this ahead of HB ENC: both wrappers use _0xemj/_0xdata.
             elif tms_cyber:
-                await _anim_edit(msg, _tms_cyber_msg(0))
-                await asyncio.sleep(FRAME)
-                decoded = decode_tms_cyber(raw)
-                method = "TMS CYBER Engine"
-                with open(out_path, "w", encoding="utf-8") as f:
-                    f.write(decoded)
-                await _anim_edit(msg, _tms_cyber_msg(2))
-                screenshot = await take_screenshot(out_path)
-                db["stats"]["tms_cyber"] = db["stats"].get("tms_cyber", 0) + 1
+                decoded, method, engine_key = await _static_engine(
+                    "tms_cyber", decode_tms_cyber, "TMS CYBER Engine", "tms_cyber")
 
             # ── ENGINE 3: HB ENC V1 ────────────────────────────────
             elif detect_custom_cipher(raw):
-                await _anim_edit(msg, _progress_text(
-                    "𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
-                await asyncio.sleep(FRAME)
-                decoded = decode_custom_cipher(raw)
-                method = "HB ENC V1 Engine"
-                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                await _anim_edit(msg, _progress_text(
-                    "𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
-                screenshot = await take_screenshot(out_path)
-                db["stats"]["custom"] = db["stats"].get("custom", 0) + 1
+                decoded, method, engine_key = await _static_engine(
+                    "custom", decode_custom_cipher, "HB ENC V1 Engine", "custom")
 
             # ── ENGINE 4: SAMRAT MC ───────────────────────────────
             elif detect_samrat_mc(raw):
-                await _anim_edit(msg, _progress_text(
-                    "𝗦𝗔𝗠𝗥𝗔𝗧  𝗠𝗖  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
-                await asyncio.sleep(FRAME)
-                decoded = decode_samrat_mc(raw)
-                method = "SAMRAT MC Engine"
-                with open(out_path, "w", encoding="utf-8") as f:
-                    f.write(decoded)
-                await _anim_edit(msg, _progress_text(
-                    "𝗦𝗔𝗠𝗥𝗔𝗧  𝗠𝗖  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
-                screenshot = await take_screenshot(out_path)
-                db["stats"]["samrat_mc"] = db["stats"].get("samrat_mc", 0) + 1
+                decoded, method, engine_key = await _static_engine(
+                    "samrat_mc", decode_samrat_mc, "SAMRAT MC Engine", "samrat_mc")
 
             # ── ENGINE 5: BASE 777 ────────────────────────────────
             elif detect_base_777(raw):
-                await _anim_edit(msg, _progress_text(
-                    "𝗕𝗔𝗦𝗘  𝟳𝟳𝟳  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 1, 45))
-                await asyncio.sleep(FRAME)
-                decoded = decode_base_777(raw)
-                method = "BASE 777 Engine"
-                with open(out_path, "w", encoding="utf-8") as f:
-                    f.write(decoded)
-                await _anim_edit(msg, _progress_text(
-                    "𝗕𝗔𝗦𝗘  𝟳𝟳𝟳  𝗘𝗡𝗚𝗜𝗡𝗘", _GENERIC_STEPS, 3, 95))
-                screenshot = await take_screenshot(out_path)
-                db["stats"]["base_777"] = db["stats"].get("base_777", 0) + 1
+                decoded, method, engine_key = await _static_engine(
+                    "base_777", decode_base_777, "BASE 777 Engine", "base_777")
 
             # ── EXTRA ENGINES (SHAFIN additions, static) ──────────
             elif any(detect(raw) for detect, *_ in _EXTRA_ENGINES):
                 for detect, decode, name, key, title in _EXTRA_ENGINES:
                     if not detect(raw):
                         continue
-                    await _anim_edit(msg, _progress_text(title, _GENERIC_STEPS, 1, 45))
-                    await asyncio.sleep(FRAME)
+                    await _play_engine(msg, key, [0, 1])
                     try:
                         decoded = decode(raw)
                     except Exception as extra_e:
@@ -1439,64 +1547,59 @@ async def _do_decode(update, context, doc, fname):
                         decoded = None
                         continue
                     method = name
+                    engine_key = key
+                    await _play_engine(msg, key, [2])
+                    with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
+                    await _play_engine(msg, key, [3])
                     db["stats"][key] = db["stats"].get(key, 0) + 1
                     break
                 if decoded is None:
                     # Every matching extra decoder failed: Server safety net.
                     task = asyncio.create_task(render_html(in_path))
-                    decoded, screenshot = await _wait_with_progress(
-                        msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                    decoded, screenshot = await _wait_with_progress(msg, task, "server")
+                    preview_done = True
                     method = "Server Engine (fallback)"
+                    engine_key = "server"
                     db["stats"]["server"] = db["stats"].get("server", 0) + 1
-                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                if screenshot is None:
-                    await _anim_edit(msg, _progress_text(
-                        "𝗗𝗘𝗖𝗢𝗗𝗘  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘", _GENERIC_STEPS, 3, 95))
-                    screenshot = await take_screenshot(out_path)
+                    with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
 
             # ── ENGINE 6: RDX v7.1 ────────────────────────────────
             elif detect_rdx(raw):
                 rdx_task = asyncio.create_task(decode_rdx(in_path, out_path))
-                for step in range(3):
-                    await _anim_edit(msg, _rdx_msg(step))
-                    await asyncio.sleep(FRAME)
+                await _play_engine(msg, "rdx", [0, 1, 2])
                 if not rdx_task.done():
                     try:
-                        await _wait_with_progress(
-                            msg, rdx_task, "𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", _RDX_STEPS)
+                        await _wait_with_progress(msg, rdx_task, "rdx")
                     except Exception:
                         pass  # handled by the fallback boundary below
                 try:
-                    # Keep the fallback boundary around decoding only.  A
-                    # screenshot/rendering failure must not re-run the
-                    # encrypted input through the Server engine.
-                    decoded    = await rdx_task
-                    method     = "RDX v7.1 Engine"
+                    # Fallback boundary is around decoding only. A preview
+                    # screenshot failure must never re-run Server render.
+                    decoded = await rdx_task
+                    method = "RDX v7.1 Engine"
+                    engine_key = "rdx"
                     with open(out_path, "w", encoding="utf-8") as f:
                         f.write(decoded)
                     db["stats"]["rdx"] = db["stats"].get("rdx", 0) + 1
+                    await _play_engine(msg, "rdx", [3])
                 except Exception as rdx_e:
-                    # Fallback to Server engine only when the RDX decoder
-                    # itself failed.  Never use it for screenshot failures.
                     logger.warning(f"RDX engine failed ({rdx_e}), falling back to Server engine")
-                    await _anim_edit(msg, _progress_text(
-                        "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS, 0, 15))
+                    await _anim_edit(msg, _engine_msg("server", 0, pct=15))
                     task = asyncio.create_task(render_html(in_path))
-                    decoded, screenshot = await _wait_with_progress(
-                        msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                    decoded, screenshot = await _wait_with_progress(msg, task, "server")
+                    preview_done = True
                     method = "Server Engine (fallback)"
+                    engine_key = "server"
                     with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                     db["stats"]["server"] = db["stats"].get("server", 0) + 1
-                else:
-                    await _anim_edit(msg, _rdx_msg(3))
-                    screenshot = await take_screenshot(out_path)
 
             # ── ENGINE 7: Server / Browser ─────────────────────────
             else:
                 task = asyncio.create_task(render_html(in_path))
-                decoded, screenshot = await _wait_with_progress(
-                    msg, task, "𝗦𝗘𝗥𝗩𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _SERVER_STEPS)
+                decoded, screenshot = await _wait_with_progress(msg, task, "server")
+                preview_done = True
                 method = "Server Engine"
+                engine_key = "server"
                 with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                 db["stats"]["server"] = db["stats"].get("server", 0) + 1
 
@@ -1504,13 +1607,8 @@ async def _do_decode(update, context, doc, fname):
             db["stats"]["total_decodes"] = db["stats"].get("total_decodes", 0) + 1
             save_db(db)
 
-            # ── Send results ───────────────────────────────────────
-            if tms_cyber:
-                await _anim_edit(msg, _tms_cyber_msg(3))
-            else:
-                await _anim_edit(msg, _progress_text(
-                    "𝗗𝗘𝗖𝗢𝗗𝗘  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘",
-                    ["Receive file", "Analyze encryption", "Decode", "Send result"], 4, 100))
+            # ── Send decoded file FIRST (never wait on a screenshot) ──
+            await _anim_edit(msg, _engine_msg(engine_key, 4, pct=100))
             await asyncio.sleep(0.25)
             elapsed = time.monotonic() - started
             try:
@@ -1518,18 +1616,6 @@ async def _do_decode(update, context, doc, fname):
                     update.effective_chat.id, ChatAction.UPLOAD_DOCUMENT)
             except Exception:
                 pass
-
-            if screenshot:
-                import io
-                await update.message.reply_photo(
-                    photo=io.BytesIO(screenshot),
-                    caption=(
-                        f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
-                        f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
-                        "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚋𝚎𝚕𝚘𝚠"
-                    ),
-                    parse_mode=ParseMode.HTML,
-                )
 
             with open(out_path, "rb") as f:
                 await update.message.reply_document(
@@ -1547,12 +1633,35 @@ async def _do_decode(update, context, doc, fname):
             try: await msg.delete()
             except Exception: pass
 
+            # ── Preview screenshot AFTER the file; failure is silent ──
+            if screenshot is None and not preview_done:
+                screenshot = await _safe_screenshot(out_path)
+            if screenshot:
+                import io
+                try:
+                    await update.message.reply_photo(
+                        photo=io.BytesIO(screenshot),
+                        caption=(
+                            f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
+                            f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                            "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚊𝚋𝚘𝚟𝚎"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.warning(f"Preview photo send failed (decode ok): {e}")
+
     except Exception as e:
         logger.error(f"Decode error: {e}")
+        if isinstance(e, (TimeoutError, asyncio.TimeoutError)) or "timeout" in str(e).lower():
+            detail = "𝙳𝚎𝚌𝚘𝚍𝚎 𝚝𝚒𝚖𝚎𝚍 𝚘𝚞𝚝. 𝚃𝚑𝚎 𝚙𝚊𝚐𝚎 𝚝𝚘𝚘𝚔 𝚝𝚘𝚘 𝚕𝚘𝚗𝚐 𝚝𝚘 𝚛𝚎𝚗𝚍𝚎𝚛."
+        else:
+            detail = "𝚃𝚑𝚒𝚜 𝚏𝚒𝚕𝚎 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚍𝚎𝚌𝚘𝚍𝚎𝚍."
         await safe_edit(
             msg,
             f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗', '✕')}\n\n"
-            f"✕  <code>{_esc(str(e))}</code>\n\n"
+            f"✕  {detail}\n\n"
+            f"{RULE}\n"
             "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚏𝚒𝚕𝚎.",
             parse_mode=ParseMode.HTML)
 
