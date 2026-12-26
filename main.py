@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import asyncio, base64, hashlib, json, os, re, pickle, logging, tempfile, shutil, time
+import asyncio, base64, hashlib, json, os, re, pickle, logging, tempfile, shutil, time, unicodedata
 from html import escape as _esc
 from datetime import datetime
 from threading import Thread
@@ -231,7 +231,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -345,7 +345,8 @@ def welcome_text(first_name):
         "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n"
         "◈  <b>HABIB V2</b> · <b>BM engine</b> · <b>TDX</b>\n"
         "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
-        "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n\n"
+        "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n"
+        "◈  <b>ENG SAYED</b> · <b>CyberBotHub</b>\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -1360,6 +1361,100 @@ _EXTRA_ENGINES = [
     (detect_eval_atob,     decode_eval_atob,     "Eval/atob Engine",          "eval_atob",     "𝗘𝗩𝗔𝗟  𝗔𝗧𝗢𝗕  𝗘𝗡𝗚𝗜𝗡𝗘"),
 ]
 
+
+# ══════════════════════════════════════════════════════
+#   ENG SAYED + CyberBotHub HVM6 ENGINES  (Node.js sandbox runners)
+#   Added 2026-12-26 together (engines 19 + 20). Both run ONLY the
+#   protector loader in a Node vm fake-DOM child process (no network
+#   globals, minimal env without bot secrets, memory/time caps) and
+#   capture document.write. Specific markers only; on any failure the
+#   caller falls through to the existing engines.
+# ══════════════════════════════════════════════════════
+_ENG_SAYED_TAG_RE = re.compile(
+    r'<script\b[^>]*\bid\s*=\s*(["\'])eng-protected-core\1[^>]*>', re.I)
+
+def detect_eng_sayed(html: str) -> bool:
+    """ENG SAYED DEV / Eng Deep Obfuscation: text/plain core + eval loader."""
+    m = _ENG_SAYED_TAG_RE.search(html)
+    return bool(m) and "text/plain" in m.group(0).lower() and "(0,eval)" in html
+
+def detect_cyberbothub(html: str) -> bool:
+    """CyberBotHub HVM6: __a/__b octet-stream OBF3 payloads + HVS8 loader."""
+    if "Unable to open this file." not in html or "crypto.subtle" not in html:
+        return False
+    if 'id="_status"' not in html and "id='_status'" not in html:
+        return False
+    for pid in ("__a", "__b"):
+        m = re.search(
+            r'<script\b[^>]*\bid\s*=\s*(["\'])' + pid + r'\1[^>]*>\s*([A-Za-z0-9+/=]{16})',
+            html, re.I)
+        if not m or "application/octet-stream" not in m.group(0).lower():
+            return False
+        if not m.group(2).startswith("T0JGMw"):  # base64 of "OBF3"
+            return False
+    return True
+
+async def _run_node_decoder(script_name, in_path, out_path, timeout,
+                            extra_args=()):
+    """Run a bundled Node sandbox decoder; returns decoded HTML string."""
+    node = get_node_path()
+    if not node:
+        raise FileNotFoundError("Node.js not installed — sandbox engine unavailable.")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), script_name)
+    if not os.path.exists(script):
+        raise FileNotFoundError(f"{script_name} not found next to main.py.")
+    proc = await asyncio.create_subprocess_exec(
+        node, "--max-old-space-size=256", script, in_path, out_path, *extra_args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=os.path.dirname(os.path.abspath(out_path)),
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise TimeoutError(f"{script_name} timed out ({timeout} s).")
+    if proc.returncode != 0:
+        err = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"{script_name} error: {err[:300]}")
+    with open(out_path, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+def _is_eng_disclaimer(html: str) -> bool:
+    """ENG SAYED tamper page must never be delivered as a decode."""
+    if "SOURCE CODE TAMPERED" in html or "Eng_Sayed_Dev" in html:
+        return True
+    m = re.search(r"<title[^>]*>([\s\S]*?)</title>", html, re.I)
+    title = unicodedata.normalize("NFKC", m.group(1)) if m else ""
+    return "Decode Alert" in title
+
+async def decode_eng_sayed(in_path: str, out_path: str) -> str:
+    report = out_path + ".eng-report.json"
+    decoded = await _run_node_decoder(
+        "ENG_SAYED_DECODER.js", in_path, out_path, 45, (report,))
+    if _is_eng_disclaimer(decoded):
+        # Browsers normalize CRLF/BOM in DOM text; retry once normalized
+        # before declaring the file tampered.
+        with open(in_path, "rb") as f:
+            raw_bytes = f.read()
+        if b"\r\n" in raw_bytes or raw_bytes.startswith(b"\xef\xbb\xbf"):
+            norm_path = in_path + ".norm.html"
+            with open(norm_path, "wb") as f:
+                f.write(raw_bytes.lstrip(b"\xef\xbb\xbf").replace(b"\r\n", b"\n"))
+            decoded = await _run_node_decoder(
+                "ENG_SAYED_DECODER.js", norm_path, out_path, 45, (report,))
+    if not decoded or _is_eng_disclaimer(decoded):
+        raise ValueError("ENG SAYED decode failed (tamper/disclaimer page)")
+    return _require_html(decoded, "ENG SAYED")
+
+async def decode_cyberbothub(in_path: str, out_path: str) -> str:
+    decoded = await _run_node_decoder(
+        "CYBERBOTHUB_DECODER.js", in_path, out_path, 30)
+    if 'Symbol.for("' in decoded and "document.currentScript" in decoded:
+        raise ValueError("CyberBotHub IJS1 hooks remain")
+    return _require_html(decoded, "CyberBotHub HVM6")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -1452,7 +1547,8 @@ async def _decode_start(update, context):
         "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
         "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server\n"
         "◈  HABIB V2  ·  BM engine  ·  TDX  ·  BJ_Devs\n"
-        "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑"
+        "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑\n"
+        "◈  ENG SAYED  ·  CyberBotHub HVM6"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -1524,6 +1620,14 @@ _ENGINE_UI = {
                   ["Find eval/atob layer", "Decode Base64 script",
                    "Unwrap nested layers", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Eval/atob unwrap"),
+    "eng_sayed": ("𝗘𝗡𝗚  𝗦𝗔𝗬𝗘𝗗  𝗘𝗡𝗚𝗜𝗡𝗘", "✧",
+                  ["Detect eng-protected-core", "Verify loader hash",
+                   "Run sandbox decoder", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  ENG SAYED DEV"),
+    "cyberbothub": ("𝗖𝗬𝗕𝗘𝗥𝗕𝗢𝗧𝗛𝗨𝗕  𝗘𝗡𝗚𝗜𝗡𝗘", "⬥",
+                  ["Detect HVM6 payloads", "Run VM sandbox",
+                   "Decrypt IJS1 scripts", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  CyberBotHub HVM6"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -1624,8 +1728,42 @@ async def _do_decode(update, context, doc, fname):
                 db["stats"][stats_key] = db["stats"].get(stats_key, 0) + 1
                 return result, method_name, key
 
+            # ── ENGINES 19+20: ENG SAYED / CyberBotHub (Node sandbox) ──
+            # Specific markers first; failure falls through to the
+            # existing chain below (decoded stays None).
+            _sandbox_engine = None
+            if detect_eng_sayed(raw):
+                _sandbox_engine = ("eng_sayed", decode_eng_sayed,
+                                   "ENG SAYED Engine")
+            elif detect_cyberbothub(raw):
+                _sandbox_engine = ("cyberbothub", decode_cyberbothub,
+                                   "CyberBotHub HVM6 Engine")
+            if _sandbox_engine:
+                _sb_key, _sb_decode, _sb_method = _sandbox_engine
+                _sb_task = asyncio.create_task(_sb_decode(in_path, out_path))
+                await _play_engine(msg, _sb_key, [0, 1, 2])
+                if not _sb_task.done():
+                    try:
+                        await _wait_with_progress(msg, _sb_task, _sb_key)
+                    except Exception:
+                        pass  # handled by the fallback boundary below
+                try:
+                    decoded = await _sb_task
+                    method = _sb_method
+                    engine_key = _sb_key
+                    with open(out_path, "w", encoding="utf-8") as f:
+                        f.write(decoded)
+                    db["stats"][_sb_key] = db["stats"].get(_sb_key, 0) + 1
+                    await _play_engine(msg, _sb_key, [3])
+                except Exception as sb_e:
+                    logger.warning(
+                        f"{_sb_method} failed ({sb_e}), trying next engine")
+                    decoded = None
+
             # ── ENGINE 1: phpkobo ──────────────────────────────────
-            if detect_phpkobo(raw):
+            if decoded is not None:
+                pass
+            elif detect_phpkobo(raw):
                 decoded, method, engine_key = await _static_engine(
                     "phpkobo", decode_phpkobo, "phpkobo Engine", "phpkobo")
 
@@ -1845,7 +1983,9 @@ async def _dev_info(update, context):
         "◈  BD AKASH     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  CodeGen      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  s-eto        ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
+        "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "◈  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -1882,7 +2022,9 @@ async def _bot_status(update, context):
         f"◈  𝟏𝟓  BD AKASH   ╌  <b>{_digits(db['stats'].get('bd_akash',0))}</b>\n"
         f"◈  𝟏𝟔  CodeGen    ╌  <b>{_digits(db['stats'].get('html_codegen',0))}</b>\n"
         f"◈  𝟏𝟕  s-eto      ╌  <b>{_digits(db['stats'].get('s_eto',0))}</b>\n"
-        f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n\n"
+        f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n"
+        f"◈  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
+        f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"

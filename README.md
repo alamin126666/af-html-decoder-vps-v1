@@ -2,7 +2,13 @@
 
 এই package-টা নতুন VPS-এর জন্য full ready করা। Railway/Render-এর ফাইল বাদ দেওয়া হয়েছে।
 ভেতরে আছে: bot-এর আসল code (`main.py`), RDX decoder (`RDX_DECODER_v7_1.js`),
+ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTHUB_DECODER.js`),
 আর সহজ install/control script।
+
+## 20টা decoder engine
+
+মোট 20টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
+ENG SAYED আর CyberBotHub HVM6 engine।
 
 ## নতুন clean design
 
@@ -17,7 +23,7 @@
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
 
 - Python 3.10 বা তার উপরে
-- Node.js (RDX decoder-এর জন্য)
+- Node.js (RDX, ENG SAYED আর CyberBotHub sandbox decoder-এর জন্য)
 - Chromium (screenshot-এর জন্য, Playwright দিয়ে নিজে download হবে)
 - Bot Token (BotFather থেকে) আর তোমার Telegram numeric Owner ID
 
