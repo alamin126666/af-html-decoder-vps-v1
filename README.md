@@ -20,11 +20,21 @@ HTML fetch করে decode করে দেবে। Fetch-এর সময় 
 follow করে আসল page পর্যন্ত যায়। Fetch animation-এর পর আগের মতোই
 decode animation, তারপর screenshot আগে, decoded file পরে।
 
+## Already decoded check
+
+File হোক বা link থেকে আনা HTML হোক, bot আগে check করে ভিতরে
+encryption আছে কিনা। Encryption থাকলে আগের মতোই decode হবে।
+না থাকলে GIF animation সহ message আসবে — এটা আগের থেকেই
+decoded, ভিতরে কোনো encryption নেই। File দিলে কোনো file ফেরত
+আসবে না; link দিলে fetch করা HTML-টা `index.html` নামে আসবে।
+Encryption আছে কিন্তু কোনো engine/server decode করতে না পারলে
+আগের মতোই decode failed দেখাবে।
+
 ## নতুন clean design
 
 - রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
-- Welcome, Force Join, Decode Failed আর Decode Successful (screenshot preview না এলে) screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
+- Welcome, Force Join, Decode Failed, Decode Successful (screenshot preview না এলে) আর No Encryption / Already Decoded screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
 - GIF banner গুলো repo-তে `assets/*.gif.b64` text file হিসেবে থাকে, bot চালু হলে নিজে `assets/*.gif` বানিয়ে নেয়। প্রথমবার পাঠানোর পর Telegram file ID database-এ save থাকে, তাই পরে banner সাথে সাথে আসে।
 - পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই, ওগুলো এখন ignore হয়। ZIP package-এ আগের database (`database.pkl`) আছে,

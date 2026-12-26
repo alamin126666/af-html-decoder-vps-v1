@@ -88,7 +88,7 @@ async def _reply_text(message, text, **kwargs):
 def _menu_button(text, style):
     return KeyboardButton(text=text, style=style)
 
-# ── Animated GIF banners (welcome, force-join, failed, success) ─────────
+# ── Animated GIF banners (welcome, force-join, failed, success, already) ─
 # GIFs ship as base64 text (assets/*.gif.b64) so they survive git/GitHub
 # text-only pushes; they are decoded to assets/*.gif on first use and the
 # Telegram file_id is cached in the db so later sends are instant.
@@ -99,6 +99,7 @@ _BANNERS = {
     "join": "banner-join.gif",
     "failed": "banner-failed.gif",
     "success": "banner-success.gif",
+    "already": "banner-already-decoded.gif",
 }
 
 def _ensure_banner_assets():
@@ -2342,13 +2343,138 @@ async def _do_link_decode(update, context, url):
                      raw_text=html, from_link=True)
 
 # ══════════════════════════════════════════════════════
+#   ALREADY-DECODED CHECK  (added 2026-12-27 at user order)
+#   Before decoding, check whether any encryption exists.
+#   - Any engine detects            -> encrypted, decode as before.
+#   - No engine + plain readable HTML -> already decoded:
+#     file = GIF + message only (no file sent);
+#     link = GIF + message, then fetched HTML as index.html.
+#   - No engine + suspicious markers -> unknown encryption:
+#     Server fallback, then decode-failed as before. Never
+#     falsely claim "no encryption" for those.
+# ══════════════════════════════════════════════════════
+def _any_engine_detects(raw):
+    detectors = [detect_eng_sayed, detect_cyberbothub, detect_phpkobo,
+                 detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
+                 detect_base_777, detect_rdx]
+    detectors += [detect for detect, *_ in _EXTRA_ENGINES]
+    for detect in detectors:
+        try:
+            if detect(raw):
+                return True
+        except Exception:
+            continue
+    return False
+
+_PROTECTOR_MARKERS = re.compile(
+    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|"
+    r"encrypt(?:ed|ion)?\s+(?:by|with)|__mahde|octet-stream|"
+    r"@\w*(?:encrypt|obfuscat|protector)\w*|slowAES|toNumbers\s*\(",
+    re.I)
+
+def _is_plain_html(raw):
+    """True only for clearly readable, unencrypted HTML.
+
+    Conservative: any strong obfuscation/encryption marker makes it
+    not-plain, so unknown-encrypted files go to Server/decode-failed
+    instead of a false 'no encryption' message. Normal pages with
+    small atob use or minified-but-readable JS stay plain.
+    """
+    if not raw or len(raw.strip()) < 40:
+        return False
+    low = raw.lower()
+    # Must look like an HTML document, not a payload blob.
+    if "<html" not in low and "<!doctype html" not in low:
+        return False
+    if "</html>" not in low and "<body" not in low:
+        return False
+    if _PROTECTOR_MARKERS.search(raw):
+        return False
+    # Strip data URIs (embedded images/fonts) before blob checks.
+    text = re.sub(r"data:[^\"')\s]{200,}", "data:", raw)
+    # obfuscator.io-style identifiers everywhere.
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", text)) >= 20:
+        return False
+    # Long encoded blobs inside scripts (base64 / hex / %-encoded).
+    for m in re.finditer(r"<script\b[^>]*>([\s\S]*?)</script>", text, re.I):
+        body = m.group(1)
+        if re.search(r"[\"'][A-Za-z0-9+/=_-]{2000,}[\"']", body):
+            return False
+        if re.search(r"[\"'][0-9a-fA-F]{2000,}[\"']", body):
+            return False
+        if re.search(r"(?:atob|unescape|decodeURIComponent)\s*\(\s*[\"'][^\"']{500,}[\"']", body):
+            return False
+        if re.search(r"document\.write(?:ln)?\s*\(\s*(?!['\"]<)", body) and \
+                re.search(r"eval|atob|fromCharCode|unescape|decodeURIComponent", body):
+            return False
+        if len(re.findall(r"fromCharCode", body)) >= 3 and \
+                re.search(r"\bfor\s*\(|\bwhile\s*\(", body):
+            return False
+        # Big numeric byte arrays = packed payload.
+        for arr in re.finditer(r"\[([\d,\s]{2000,})\]", body):
+            if arr.group(1).count(",") >= 500:
+                return False
+        # eval of anything non-trivial in a script with encoded data.
+        if re.search(r"\beval\s*\(", body) and \
+                re.search(r"[\"'][A-Za-z0-9+/=%]{300,}[\"']", body):
+            return False
+    # Payload-only script types with big bodies.
+    if re.search(r"<script\b[^>]*type\s*=\s*[\"'](?:text/plain|application/octet-stream)[\"'][^>]*>\s*\S{500,}",
+                 raw, re.I):
+        return False
+    # Visible/readable content: title, body text, or readable markup.
+    visible = re.sub(r"<script\b[\s\S]*?</script>|<style\b[\s\S]*?</style>",
+                     " ", raw, flags=re.I)
+    visible = _html_unescape(re.sub(r"<[^>]+>", " ", visible))
+    visible = re.sub(r"\s+", " ", visible).strip()
+    tags = len(re.findall(r"<(?:div|p|span|a|h[1-6]|button|input|section|"
+                          r"header|footer|main|ul|li|table|form|img)\b", low))
+    if len(visible) >= 20 or tags >= 3:
+        return True
+    # App-shell page: little text but readable markup + normal scripts.
+    return bool(re.search(r"<title[^>]*>\s*\S", low)) and tags >= 1
+
+async def _send_already_decoded(update, context, fname, raw, from_link):
+    """GIF + already-decoded message. File case: nothing else.
+    Link case: fetched HTML after, named exactly index.html.
+    No screenshot either way; no stats increment (no decode ran)."""
+    caption = (
+        f"{_title('𝗡𝗢  𝗘𝗡𝗖𝗥𝗬𝗣𝗧𝗜𝗢𝗡', '✓')}\n\n"
+        "✓  𝗔𝗟𝗥𝗘𝗔𝗗𝗬  𝗗𝗘𝗖𝗢𝗗𝗘𝗗\n\n"
+        "◆  𝚃𝚑𝚎𝚛𝚎 𝚒𝚜 𝚗𝚘 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚒𝚘𝚗 𝚒𝚗𝚜𝚒𝚍𝚎 𝚝𝚑𝚒𝚜 𝙷𝚃𝙼𝙻.\n"
+        "◆  𝙸𝚝 𝚒𝚜 𝚊𝚕𝚛𝚎𝚊𝚍𝚢 𝚍𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚛𝚘𝚖 𝚋𝚎𝚏𝚘𝚛𝚎.\n\n"
+        f"{RULE}\n"
+    )
+    if from_link:
+        caption += "➤  𝙵𝚎𝚝𝚌𝚑𝚎𝚍 𝙷𝚃𝙼𝙻 𝚒𝚜 𝚋𝚎𝚕𝚘𝚠 𝚊𝚜 <code>index.html</code>"
+    else:
+        caption += (f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(fname)}</code>\n"
+                    "➤  𝚂𝚎𝚗𝚍 𝚊𝚗 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 .𝚑𝚝𝚖𝚕 𝚏𝚒𝚕𝚎 𝚘𝚛 𝚕𝚒𝚗𝚔 𝚝𝚘 𝚍𝚎𝚌𝚘𝚍𝚎.")
+    await _send_banner(context.bot, update.effective_chat.id,
+                       "already", caption)
+    if from_link:
+        import io
+        doc = io.BytesIO(raw.encode("utf-8"))
+        doc.name = "index.html"
+        await update.message.reply_document(
+            document=doc, filename="index.html",
+            caption=(
+                f"{_title('𝗔𝗟𝗥𝗘𝗔𝗗𝗬  𝗗𝗘𝗖𝗢𝗗𝗘𝗗', '✓')}\n\n"
+                "◈  𝗙𝗶𝗹𝗲    ╌  <code>index.html</code>\n"
+                f"{RULE}\n"
+                "✓  𝙽𝚘 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚒𝚘𝚗 𝚏𝚘𝚞𝚗𝚍 𝚒𝚗𝚜𝚒𝚍𝚎"
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+
+# ══════════════════════════════════════════════════════
 #   DECODE PROCESS  (automatic engine detection)
 # ══════════════════════════════════════════════════════
 async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False):
     started = time.monotonic()
-    msg = await _reply_html(update.message, _progress_text(
-        "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
-        ["Receive file", "Analyze encryption", "Decode", "Send result"], 0, 10))
+    # No decode animation yet: first check whether encryption exists
+    # at all (already-decoded HTML gets GIF + message, no decode run).
+    msg = None
     try:
         await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
     except Exception:
@@ -2368,6 +2494,20 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             out_path = os.path.join(tmp, out_name)
 
             with open(in_path, "r", encoding="utf-8", errors="replace") as f: raw = f.read()
+
+            # ── Already-decoded check (user order 2026-12-27) ──────
+            # No engine detects + plain readable HTML = no encryption.
+            # File: GIF + message only. Link: GIF + message, then the
+            # fetched HTML as index.html. Suspicious HTML falls
+            # through to Server / decode-failed below.
+            if not _any_engine_detects(raw) and _is_plain_html(raw):
+                await _send_already_decoded(update, context, fname, raw,
+                                            from_link)
+                return
+
+            msg = await _reply_html(update.message, _progress_text(
+                "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
+                ["Receive file", "Analyze encryption", "Decode", "Send result"], 0, 10))
 
             decoded    = None
             screenshot = None
@@ -2511,21 +2651,11 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
                     with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                     db["stats"]["server"] = db["stats"].get("server", 0) + 1
 
-            # ── Link mode, plain HTML: no engine matched, deliver
-            #    the fetched HTML itself (link = grab site HTML).
-            elif from_link and not (
-                    detect_eng_sayed(raw) or detect_cyberbothub(raw)
-                    or detect_phpkobo(raw) or detect_custom_cipher(raw)
-                    or detect_rdx(raw)):
-                await _play_engine(msg, "server", [0, 1, 2])
-                decoded = raw
-                method = "Link Fetch"
-                engine_key = "server"
-                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
-                await _play_engine(msg, "server", [3])
-                db["stats"]["server"] = db["stats"].get("server", 0) + 1
-
             # ── ENGINE 7: Server / Browser ─────────────────────────
+            # (Plain fetched HTML never reaches here: the
+            # already-decoded check above handles it. Anything here
+            # is encrypted or suspicious, so Server tries, and a
+            # Server failure is a true decode failure.)
             else:
                 task = asyncio.create_task(render_html(in_path))
                 decoded, screenshot = await _wait_with_progress(msg, task, "server")
