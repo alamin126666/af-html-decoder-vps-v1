@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import asyncio, base64, hashlib, json, os, re, pickle, logging, tempfile, shutil, time, unicodedata
-from html import escape as _esc
+import asyncio, base64, hashlib, http.client, ipaddress, json, os, re, pickle, logging, socket, ssl, tempfile, shutil, time, unicodedata, urllib.parse, zlib
+from html import escape as _esc, unescape as _html_unescape
 from datetime import datetime
 from threading import Thread
 from dotenv import load_dotenv
@@ -1721,9 +1721,10 @@ async def _decode_start(update, context):
 
     context.user_data["waiting_for_html"] = True
     await _reply_html(update.message,
-        f"{_title('𝗦𝗘𝗡𝗗  𝗬𝗢𝗨𝗥  𝗙𝗜𝗟𝗘', '⧉')}\n\n"
-        "➤  𝚂𝚎𝚗𝚍 𝚢𝚘𝚞𝚛 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎.\n\n"
-        "◈  𝗦𝘂𝗽𝗽𝗼𝗿𝘁𝗲𝗱  ╌  <b>.html</b>  ·  <b>.htm</b>\n\n"
+        f"{_title('𝗦𝗘𝗡𝗗  𝗙𝗜𝗟𝗘  𝗢𝗥  𝗟𝗜𝗡𝗞', '⧉')}\n\n"
+        "➤  𝚂𝚎𝚗𝚍 𝚢𝚘𝚞𝚛 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎,\n"
+        "➤  𝚘𝚛 𝚙𝚊𝚜𝚝𝚎 𝚊 <b>𝚕𝚒𝚗𝚔</b> — 𝙸 𝚠𝚒𝚕𝚕 𝚏𝚎𝚝𝚌𝚑 𝚝𝚑𝚎 𝙷𝚃𝙼𝙻.\n\n"
+        "◈  𝗦𝘂𝗽𝗽𝗼𝗿𝘁𝗲𝗱  ╌  <b>.html</b>  ·  <b>.htm</b>  ·  <b>link</b>\n\n"
         f"{RULE}\n"
         f"{_section('𝗔𝗨𝗧𝗢-𝗗𝗘𝗧𝗘𝗖𝗧𝗦')}\n"
         "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
@@ -1864,9 +1865,486 @@ async def _wait_with_progress(msg, task, engine_key, steps=None):
     return await task
 
 # ══════════════════════════════════════════════════════
+#   LINK-TO-HTML FETCH  (added 2026-12-27 at user order)
+#   Same HTML Decoder button, no new button: in the decode
+#   waiting state the user may paste a link instead of an
+#   .html file. The bot fetches the HTML itself — solving
+#   the common AES cookie challenge (InfinityFree/0web
+#   slowAES) and following meta-refresh redirects — then
+#   the fetched HTML goes through the SAME decode pipeline.
+#   Pure stdlib (no new dependency). SSRF-guarded: only
+#   http/https, every hop's host must resolve to public IPs
+#   only, connection is made to a validated IP (TLS SNI =
+#   hostname), hops/time/size capped.
+# ══════════════════════════════════════════════════════
+_LINK_MAX_BYTES = 20 * 1024 * 1024   # same ceiling as Telegram file download
+_LINK_MAX_HOPS = 10                  # redirects + meta refresh + challenge
+_LINK_MAX_CHALLENGES = 3
+_LINK_TIMEOUT_S = 60                 # whole fetch, all hops
+_LINK_UA = ("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
+
+class _LinkFetchError(Exception):
+    """Clean, user-safe fetch failure (reason code only)."""
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+# ── AES (decrypt only, pure Python) for the cookie challenge ──
+def _gf_mul(a, b):
+    p = 0
+    for _ in range(8):
+        if b & 1: p ^= a
+        hi = a & 0x80
+        a = (a << 1) & 0xFF
+        if hi: a ^= 0x1B
+        b >>= 1
+    return p
+
+def _build_aes_tables():
+    exp = [0] * 512; log = [0] * 256; x = 1
+    for i in range(255):
+        exp[i] = x; log[x] = i
+        x = _gf_mul(x, 3)
+    for i in range(255, 512): exp[i] = exp[i - 255]
+    sbox = [0] * 256; inv_sbox = [0] * 256
+    for i in range(256):
+        inv = 0 if i == 0 else exp[255 - log[i]]
+        s = inv
+        for r in (1, 2, 3, 4):
+            s ^= ((inv << r) | (inv >> (8 - r))) & 0xFF
+        s = (s ^ 0x63) & 0xFF
+        sbox[i] = s; inv_sbox[s] = i
+    return sbox, inv_sbox
+
+_AES_SBOX, _AES_INV_SBOX = _build_aes_tables()
+
+def _aes_expand_key(key):
+    nk = len(key) // 4
+    if nk not in (4, 6, 8):
+        raise ValueError("bad AES key size")
+    nr = nk + 6
+    words = [list(key[i * 4:(i + 1) * 4]) for i in range(nk)]
+    rcon = 1
+    for i in range(nk, 4 * (nr + 1)):
+        temp = list(words[i - 1])
+        if i % nk == 0:
+            temp = [_AES_SBOX[temp[1]] ^ rcon, _AES_SBOX[temp[2]],
+                    _AES_SBOX[temp[3]], _AES_SBOX[temp[0]]]
+            rcon = _gf_mul(rcon, 2)
+        elif nk > 6 and i % nk == 4:
+            temp = [_AES_SBOX[b] for b in temp]
+        words.append([words[i - nk][j] ^ temp[j] for j in range(4)])
+    return words, nr
+
+def _aes_decrypt_block(block, words, nr):
+    s = list(block)  # column-major state, index = col*4 + row
+    def add_rk(rnd):
+        for c in range(4):
+            w = words[rnd * 4 + c]
+            for r in range(4):
+                s[c * 4 + r] ^= w[r]
+    def inv_shift_sub():
+        t = list(s)
+        for r in range(4):
+            for c in range(4):
+                s[c * 4 + r] = _AES_INV_SBOX[t[((c - r) % 4) * 4 + r]]
+    def inv_mix():
+        for c in range(4):
+            a = s[c * 4:c * 4 + 4]
+            s[c * 4 + 0] = _gf_mul(a[0], 14) ^ _gf_mul(a[1], 11) ^ _gf_mul(a[2], 13) ^ _gf_mul(a[3], 9)
+            s[c * 4 + 1] = _gf_mul(a[0], 9) ^ _gf_mul(a[1], 14) ^ _gf_mul(a[2], 11) ^ _gf_mul(a[3], 13)
+            s[c * 4 + 2] = _gf_mul(a[0], 13) ^ _gf_mul(a[1], 9) ^ _gf_mul(a[2], 14) ^ _gf_mul(a[3], 11)
+            s[c * 4 + 3] = _gf_mul(a[0], 11) ^ _gf_mul(a[1], 13) ^ _gf_mul(a[2], 9) ^ _gf_mul(a[3], 14)
+    add_rk(nr)
+    for rnd in range(nr - 1, 0, -1):
+        inv_shift_sub(); add_rk(rnd); inv_mix()
+    inv_shift_sub(); add_rk(0)
+    return bytes(s)
+
+def _aes_cbc_decrypt(cipher, key, iv):
+    if len(iv) != 16 or not cipher or len(cipher) % 16:
+        raise ValueError("bad AES-CBC input")
+    words, nr = _aes_expand_key(key)
+    out = bytearray(); prev = iv
+    for i in range(0, len(cipher), 16):
+        blk = cipher[i:i + 16]
+        dec = _aes_decrypt_block(blk, words, nr)
+        out += bytes(d ^ p for d, p in zip(dec, prev))
+        prev = blk
+    return bytes(out)
+
+# ── AES cookie challenge (slowAES hosting protection) ──
+# Page shape: var a=toNumbers("hex"),b=toNumbers("hex"),c=toNumbers("hex");
+# document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b))+"; ...";
+# location.href="http://host/?i=1";
+# We parse it statically — page JS is never executed.
+_CHAL_VAR_RE = re.compile(
+    r"([A-Za-z_$][\w$]*)\s*=\s*toNumbers\(\s*[\"']([0-9a-fA-F]+)[\"']\s*\)")
+_CHAL_COOKIE_RE = re.compile(
+    r"document\.cookie\s*=\s*[\"']([^\"'=;]+)=[\"']\s*\+\s*"
+    r"(?:toHex\s*\(\s*)?(?:slowAES\.)?decrypt\s*\(\s*"
+    r"([A-Za-z_$][\w$]*)\s*,\s*2\s*,\s*([A-Za-z_$][\w$]*)\s*,\s*"
+    r"([A-Za-z_$][\w$]*)\s*\)")
+_CHAL_LOC_RE = re.compile(
+    r"location(?:\.href)?\s*=\s*[\"']([^\"']+)[\"']"
+    r"|location\.replace\(\s*[\"']([^\"']+)[\"']\s*\)")
+
+def _solve_aes_challenge(html):
+    """Return (cookie_name, cookie_value, next_url_or_None) or None."""
+    if "toNumbers" not in html or "decrypt" not in html \
+            or "document.cookie" not in html:
+        return None
+    vals = {m.group(1): m.group(2) for m in _CHAL_VAR_RE.finditer(html)}
+    m = _CHAL_COOKIE_RE.search(html)
+    if not m or len(vals) < 3:
+        return None
+    name, c_var, k_var, iv_var = m.groups()
+    try:
+        cipher = bytes.fromhex(vals[c_var])
+        key = bytes.fromhex(vals[k_var])
+        iv = bytes.fromhex(vals[iv_var])
+        plain = _aes_cbc_decrypt(cipher, key, iv)
+    except Exception:
+        return None
+    if not plain:
+        return None
+    nxt = None
+    lm = _CHAL_LOC_RE.search(html)
+    if lm:
+        nxt = lm.group(1) or lm.group(2)
+    return name.strip(), plain.hex(), nxt
+
+_META_REFRESH_RE = re.compile(
+    r"<meta\b[^>]*http-equiv\s*=\s*[\"']?\s*refresh\s*[\"']?[^>]*>",
+    re.I)
+_META_CONTENT_RE = re.compile(
+    r"content\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+
+def _meta_refresh_target(html, base_url):
+    """Meta Refresh Flow: return absolute target URL or None."""
+    m = _META_REFRESH_RE.search(html[:200000])
+    if not m:
+        return None
+    cm = _META_CONTENT_RE.search(m.group(0))
+    if not cm:
+        return None
+    content = next(g for g in cm.groups() if g is not None)
+    content = _html_unescape(content).strip()
+    delay_s, _, rest = content.partition(";")
+    try:
+        delay = float(delay_s.strip() or 0)
+    except ValueError:
+        delay, rest = 0, content
+    rest = rest.strip()
+    um = re.match(r"url\s*=\s*(.+)$", rest, re.I)
+    target = (um.group(1) if um else rest).strip().strip("\"'")
+    if not target:
+        return None
+    absolute = urllib.parse.urljoin(base_url, target)
+    # A slow self-refresh is a real page, not a redirect flow.
+    if absolute == base_url and delay > 0:
+        return None
+    return absolute
+
+def _validate_link_url(url):
+    """Parse + scheme/host checks. Returns ParseResult."""
+    try:
+        p = urllib.parse.urlparse(url.strip())
+    except Exception:
+        raise _LinkFetchError("invalid")
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise _LinkFetchError("invalid")
+    if p.username or p.password:
+        raise _LinkFetchError("invalid")  # never carry/echo credentials
+    return p
+
+def _resolve_public_ips(host, port, resolver=None):
+    """All resolved IPs must be public — else SSRF-block the hop."""
+    if resolver is not None:
+        infos = resolver(host, port)
+    else:
+        try:
+            infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        except Exception:
+            raise _LinkFetchError("dns")
+    ips = []
+    for info in infos:
+        ip = info[4][0]
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            raise _LinkFetchError("blocked")
+        if (addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_multicast or addr.is_reserved
+                or addr.is_unspecified):
+            raise _LinkFetchError("blocked")
+        if ip not in ips:
+            ips.append(ip)
+    if not ips:
+        raise _LinkFetchError("dns")
+    return ips
+
+def _http_get_once(url, cookies, timeout, opener=None, resolver=None):
+    """One GET hop. Returns (status, headers_lower_dict, body_bytes).
+
+    Connects to a validated public IP directly (no DNS-rebinding gap);
+    TLS SNI + Host header carry the real hostname.
+    """
+    if opener is not None:
+        return opener(url, cookies, timeout)
+    p = _validate_link_url(url)
+    host = p.hostname
+    port = p.port or (443 if p.scheme == "https" else 80)
+    ips = _resolve_public_ips(host, port, resolver=resolver)
+    path = p.path or "/"
+    if p.query:
+        path += "?" + p.query
+    headers = {
+        "Host": host if (p.scheme, port) in (("https", 443), ("http", 80))
+                else f"{host}:{port}",
+        "User-Agent": _LINK_UA,
+        "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
+        "Accept-Encoding": "identity",
+        "Connection": "close",
+    }
+    if cookies:
+        headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    last_err = None
+    for ip in ips:
+        conn = None
+        try:
+            family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            sock.settimeout(timeout)
+            sock.connect((ip, port))
+            if p.scheme == "https":
+                ctx = ssl.create_default_context()
+                sock = ctx.wrap_socket(sock, server_hostname=host)
+            conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+            conn.sock = sock
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+            body = bytearray()
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                body += chunk
+                if len(body) > _LINK_MAX_BYTES:
+                    raise _LinkFetchError("too_large")
+            hdrs = {}
+            for k, v in resp.getheaders():
+                hdrs.setdefault(k.lower(), []).append(v)
+            return resp.status, hdrs, bytes(body)
+        except _LinkFetchError:
+            raise
+        except Exception as e:
+            last_err = e
+        finally:
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
+    logger.warning(f"Link fetch connect failed host={host} err={last_err}")
+    raise _LinkFetchError("connect")
+
+def _store_cookies(jar, host, headers):
+    for raw in headers.get("set-cookie", []):
+        first = raw.split(";", 1)[0].strip()
+        if "=" in first:
+            k, v = first.split("=", 1)
+            jar.setdefault(host, {})[k.strip()] = v.strip()
+
+def _looks_like_html(text, content_type=""):
+    head = text[:4096].lstrip("\ufeff \t\r\n").lower()
+    if head.startswith(("<!doctype html", "<html", "<head", "<body",
+                        "<script", "<meta", "<!--", "<title", "<div",
+                        "<span", "<table", "<form", "<a ", "<p>", "<p ")):
+        return True
+    if "<html" in head or "<script" in head or "<body" in head:
+        return True
+    return "text/html" in (content_type or "") and "<" in head
+
+def _fetch_link_html_sync(url, events=None, opener=None, resolver=None):
+    """Fetch HTML from a link: redirects + AES cookie challenge
+    auto-solve + meta refresh flow. Returns (html_text, final_url).
+    Raises _LinkFetchError with a clean reason code."""
+    if events is None:
+        events = []
+    deadline = time.monotonic() + _LINK_TIMEOUT_S
+    jar = {}                     # host -> {name: value}
+    current = url.strip()
+    challenges = 0
+    for hop in range(_LINK_MAX_HOPS + 1):
+        p = _validate_link_url(current)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _LinkFetchError("timeout")
+        if opener is None or resolver is not None:
+            # SSRF: revalidate every hop (redirect/refresh/challenge).
+            _resolve_public_ips(
+                p.hostname,
+                p.port or (443 if p.scheme == "https" else 80),
+                resolver=resolver)
+        cookies = dict(jar.get(p.hostname, {}))
+        status, headers, body = _http_get_once(
+            current, cookies, timeout=min(30, remaining),
+            opener=opener, resolver=resolver)
+        if len(body) > _LINK_MAX_BYTES:
+            raise _LinkFetchError("too_large")
+        _store_cookies(jar, p.hostname, headers)
+        if status in (301, 302, 303, 307, 308):
+            loc = (headers.get("location") or [None])[0]
+            if not loc:
+                raise _LinkFetchError("http")
+            events.append("redirect")
+            current = urllib.parse.urljoin(current, loc)
+            continue
+        if status != 200:
+            raise _LinkFetchError("http")
+        if (headers.get("content-encoding") or [""])[0].lower() == "gzip":
+            try:
+                body = zlib.decompress(body, 16 + zlib.MAX_WBITS)
+            except Exception:
+                raise _LinkFetchError("bad_content")
+            if len(body) > _LINK_MAX_BYTES:
+                raise _LinkFetchError("too_large")
+        charset = "utf-8"
+        ctype = (headers.get("content-type") or [""])[0]
+        cm = re.search(r"charset=([\w\-]+)", ctype, re.I)
+        if cm:
+            charset = cm.group(1)
+        try:
+            text = body.decode(charset, errors="replace")
+        except (LookupError, ValueError):
+            text = body.decode("utf-8", errors="replace")
+
+        # AES Cookies Challenge Auto Solve
+        solved = _solve_aes_challenge(text)
+        if solved is not None:
+            challenges += 1
+            if challenges > _LINK_MAX_CHALLENGES:
+                raise _LinkFetchError("challenge")
+            name, value, nxt = solved
+            jar.setdefault(p.hostname, {})[name] = value
+            events.append("challenge")
+            current = urllib.parse.urljoin(current, nxt) if nxt else current
+            continue
+
+        # Meta Refresh Flow
+        target = _meta_refresh_target(text, current)
+        if target and target != current:
+            events.append("refresh")
+            current = target
+            continue
+
+        if not _looks_like_html(text, ctype):
+            raise _LinkFetchError("not_html")
+        events.append("received")
+        return text, current
+    raise _LinkFetchError("too_many_hops")
+
+def _link_filename(url):
+    p = urllib.parse.urlparse(url)
+    base = urllib.parse.unquote(p.path.rstrip("/").rsplit("/", 1)[-1])
+    if not (base.lower().endswith(".html") or base.lower().endswith(".htm")):
+        base = (p.hostname or "link") + ".html"
+    base = re.sub(r"[^A-Za-z0-9._\-]+", "_", base).strip("._") or "link.html"
+    if not (base.lower().endswith(".html") or base.lower().endswith(".htm")):
+        base += ".html"
+    return base[:80]
+
+def _fetch_anim_text(events, pct, done=False):
+    steps = ["Fetch HTML from link"]
+    if "challenge" in events:
+        steps.append("Solve AES cookie challenge")
+    if "refresh" in events or "redirect" in events:
+        steps.append("Follow meta refresh flow")
+    steps.append("HTML received")
+    if done:
+        cur = len(steps)
+    elif "challenge" in events or "refresh" in events or "redirect" in events:
+        cur = len(steps) - 2
+    else:
+        cur = 0
+    return _progress_text("𝗟𝗜𝗡𝗞  𝗙𝗘𝗧𝗖𝗛", steps, cur, pct,
+                          symbol="➤",
+                          footer="◈  𝗠𝗼𝗱𝗲  ╌  Link → HTML")
+
+async def _do_link_decode(update, context, url):
+    """Fetch animation first (covers challenge/refresh steps), then
+    the normal decode pipeline with its own animation, then
+    screenshot FIRST and decoded file after — exactly as before."""
+    events = []
+    msg = await _reply_html(update.message, _fetch_anim_text(events, 10))
+    try:
+        await context.bot.send_chat_action(
+            update.effective_chat.id, ChatAction.TYPING)
+    except Exception:
+        pass
+    task = asyncio.create_task(
+        asyncio.to_thread(_fetch_link_html_sync, url, events))
+    started = time.monotonic()
+    while not task.done():
+        await asyncio.sleep(FRAME)
+        if task.done():
+            break
+        pct = min(90, 15 + int((time.monotonic() - started) * 18))
+        await _anim_edit(msg, _fetch_anim_text(events, pct))
+    try:
+        html, final_url = await task
+    except _LinkFetchError as e:
+        logger.warning(f"Link fetch failed reason={e.reason}")
+        details = {
+            "invalid": "𝚃𝚑𝚒𝚜 𝚕𝚒𝚗𝚔 𝚒𝚜 𝚗𝚘𝚝 𝚟𝚊𝚕𝚒𝚍.",
+            "blocked": "𝚃𝚑𝚒𝚜 𝚕𝚒𝚗𝚔 𝚌𝚊𝚗𝚗𝚘𝚝 𝚋𝚎 𝚏𝚎𝚝𝚌𝚑𝚎𝚍.",
+            "dns": "𝚃𝚑𝚎 𝚜𝚒𝚝𝚎 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚛𝚎𝚊𝚌𝚑𝚎𝚍.",
+            "connect": "𝚃𝚑𝚎 𝚜𝚒𝚝𝚎 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚛𝚎𝚊𝚌𝚑𝚎𝚍.",
+            "timeout": "𝙵𝚎𝚝𝚌𝚑 𝚝𝚒𝚖𝚎𝚍 𝚘𝚞𝚝. 𝚃𝚑𝚎 𝚜𝚒𝚝𝚎 𝚝𝚘𝚘𝚔 𝚝𝚘𝚘 𝚕𝚘𝚗𝚐.",
+            "too_large": "𝚃𝚑𝚎 𝚙𝚊𝚐𝚎 𝚒𝚜 𝚝𝚘𝚘 𝚕𝚊𝚛𝚐𝚎 𝚝𝚘 𝚏𝚎𝚝𝚌𝚑.",
+            "not_html": "𝚃𝚑𝚒𝚜 𝚕𝚒𝚗𝚔 𝚍𝚘𝚎𝚜 𝚗𝚘𝚝 𝚐𝚒𝚟𝚎 𝚊𝚗 𝙷𝚃𝙼𝙻 𝚙𝚊𝚐𝚎.",
+            "challenge": "𝚃𝚑𝚎 𝚜𝚒𝚝𝚎 𝚋𝚕𝚘𝚌𝚔𝚎𝚍 𝚝𝚑𝚎 𝚏𝚎𝚝𝚌𝚑.",
+            "too_many_hops": "𝚃𝚑𝚎 𝚕𝚒𝚗𝚔 𝚛𝚎𝚍𝚒𝚛𝚎𝚌𝚝𝚜 𝚝𝚘𝚘 𝚖𝚊𝚗𝚢 𝚝𝚒𝚖𝚎𝚜.",
+        }
+        detail = details.get(e.reason, "𝚃𝚑𝚎 𝙷𝚃𝙼𝙻 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚏𝚎𝚝𝚌𝚑𝚎𝚍 𝚏𝚛𝚘𝚖 𝚝𝚑𝚒𝚜 𝚕𝚒𝚗𝚔.")
+        host = urllib.parse.urlparse(url).hostname or "link"
+        failure_caption = (
+            f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗙𝗔𝗜𝗟𝗘𝗗', '✕')}\n\n"
+            f"◈  𝗟𝗶𝗻𝗸    ╌  <code>{_esc(host)}</code>\n"
+            f"✕  {detail}\n\n"
+            f"{RULE}\n"
+            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚕𝚒𝚗𝚔 𝚘𝚛 .𝚑𝚝𝚖𝚕 𝚏𝚒𝚕𝚎.")
+        try: await msg.delete()
+        except Exception: pass
+        try:
+            await _send_banner(context.bot, update.effective_chat.id,
+                               "failed", failure_caption)
+        except Exception as banner_e:
+            logger.warning(f"Failed-banner send failed: {banner_e}")
+            await _reply_html(update.message, failure_caption)
+        return
+    except Exception as e:
+        logger.error(f"Link fetch error: {type(e).__name__}")
+        try: await msg.delete()
+        except Exception: pass
+        await _reply_html(update.message,
+            "✕  𝚃𝚑𝚎 𝙷𝚃𝙼𝙻 𝚌𝚘𝚞𝚕𝚍 𝚗𝚘𝚝 𝚋𝚎 𝚏𝚎𝚝𝚌𝚑𝚎𝚍 𝚏𝚛𝚘𝚖 𝚝𝚑𝚒𝚜 𝚕𝚒𝚗𝚔.\n"
+            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚠𝚒𝚝𝚑 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚕𝚒𝚗𝚔 𝚘𝚛 .𝚑𝚝𝚖𝚕 𝚏𝚒𝚕𝚎.")
+        return
+    # Fetch animation completes, then decode animation starts.
+    await _anim_edit(msg, _fetch_anim_text(events, 100, done=True))
+    await asyncio.sleep(0.25)
+    try: await msg.delete()
+    except Exception: pass
+    await _do_decode(update, context, None, _link_filename(final_url),
+                     raw_text=html, from_link=True)
+
+# ══════════════════════════════════════════════════════
 #   DECODE PROCESS  (automatic engine detection)
 # ══════════════════════════════════════════════════════
-async def _do_decode(update, context, doc, fname):
+async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False):
     started = time.monotonic()
     msg = await _reply_html(update.message, _progress_text(
         "𝗛𝗧𝗠𝗟  𝗗𝗘𝗖𝗢𝗗𝗘𝗥",
@@ -1877,10 +2355,14 @@ async def _do_decode(update, context, doc, fname):
         pass
 
     try:
-        file_obj = await context.bot.get_file(doc.file_id)
         with tempfile.TemporaryDirectory() as tmp:
             in_path  = os.path.join(tmp, fname)
-            await file_obj.download_to_drive(in_path)
+            if raw_text is not None:
+                with open(in_path, "w", encoding="utf-8") as f:
+                    f.write(raw_text)
+            else:
+                file_obj = await context.bot.get_file(doc.file_id)
+                await file_obj.download_to_drive(in_path)
             base     = fname.rsplit(".", 1)
             out_name = f"{base[0]}_decoded.{base[1]}" if len(base) == 2 else f"{fname}_decoded"
             out_path = os.path.join(tmp, out_name)
@@ -2028,6 +2510,20 @@ async def _do_decode(update, context, doc, fname):
                     engine_key = "server"
                     with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
                     db["stats"]["server"] = db["stats"].get("server", 0) + 1
+
+            # ── Link mode, plain HTML: no engine matched, deliver
+            #    the fetched HTML itself (link = grab site HTML).
+            elif from_link and not (
+                    detect_eng_sayed(raw) or detect_cyberbothub(raw)
+                    or detect_phpkobo(raw) or detect_custom_cipher(raw)
+                    or detect_rdx(raw)):
+                await _play_engine(msg, "server", [0, 1, 2])
+                decoded = raw
+                method = "Link Fetch"
+                engine_key = "server"
+                with open(out_path, "w", encoding="utf-8") as f: f.write(decoded)
+                await _play_engine(msg, "server", [3])
+                db["stats"]["server"] = db["stats"].get("server", 0) + 1
 
             # ── ENGINE 7: Server / Browser ─────────────────────────
             else:
@@ -2301,7 +2797,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply_text(update.message, "○  𝙱𝚘𝚝 𝚒𝚜 𝚘𝚏𝚏𝚕𝚒𝚗𝚎."); return
     if is_banned(user.id): return
     if context.user_data.get("waiting_for_html"):
-        await _reply_text(update.message, "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚜𝚎𝚗𝚍 𝚊 .html 𝚏𝚒𝚕𝚎."); return
+        m = _URL_RE.search(text)
+        if m:
+            context.user_data["waiting_for_html"] = False
+            await _do_link_decode(update, context,
+                                  m.group(0).rstrip(".,)]}>"))
+            return
+        await _reply_html(update.message,
+            "➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚜𝚎𝚗𝚍 𝚊 <b>.html</b> 𝚏𝚒𝚕𝚎 𝚘𝚛 𝚙𝚊𝚜𝚝𝚎 𝚊 <b>𝚕𝚒𝚗𝚔</b>.")
+        return
 
     if text.strip() in ("✓  𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",
                         "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀") or "𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱" in text:

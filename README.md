@@ -11,6 +11,15 @@ ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTH
 ENG SAYED আর CyberBotHub HVM6 engine। TMS CYBER engine এখন পুরনো
 TMS version আর নতুন TMS9X (TALHA 9X) version — দুইটাই decode করে।
 
+## Link থেকে সরাসরি decode
+
+আলাদা কোনো button নেই — আগের **HTML Decoder** button-এ চাপ দিয়ে
+.html file-এর বদলে সরাসরি **link** পাঠালেই bot নিজে সেই link থেকে
+HTML fetch করে decode করে দেবে। Fetch-এর সময় AES Cookies Challenge
+এলে bot নিজে auto solve করে, আর Meta Refresh redirect থাকলে সেটাও
+follow করে আসল page পর্যন্ত যায়। Fetch animation-এর পর আগের মতোই
+decode animation, তারপর screenshot আগে, decoded file পরে।
+
 ## নতুন clean design
 
 - রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
