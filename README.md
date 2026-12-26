@@ -30,6 +30,16 @@ decoded, ভিতরে কোনো encryption নেই। File দিলে 
 Encryption আছে কিন্তু কোনো engine/server decode করতে না পারলে
 আগের মতোই decode failed দেখাবে।
 
+## Broadcast Center (Admin Panel)
+
+Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Video
+আর Voice** (caption সহ) broadcast করা যায়। পাঠানোর আগে চাইলে
+একাধিক coloured link button যোগ করা যায় — এক লাইনে একটা করে:
+`Button Name - https://link.com` অথবা
+`Bot Open | https://t.me/AFHtmlDecryptBot | green`
+(colour: blue / green / red)। তারপর preview দেখে confirm দিলেই
+সব user-এর কাছে যাবে, শেষে sent/failed/total report আসবে।
+
 ## নতুন clean design
 
 - রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style

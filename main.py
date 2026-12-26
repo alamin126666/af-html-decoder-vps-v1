@@ -6,7 +6,7 @@ from threading import Thread
 from dotenv import load_dotenv
 load_dotenv()
 from flask import Flask
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, MessageEntity
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from telegram.constants import ParseMode, ChatAction
 from telegram.error import RetryAfter, BadRequest
@@ -2858,14 +2858,17 @@ def _panel_text():
     )
 
 def _panel_kb():
+    # Upgraded arrangement (2026-12-27): Broadcast full-width on top,
+    # paired actions below, symbol + colour on every button.
+    # Callbacks/functions are exactly as before.
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton("➤  𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁  𝗖𝗲𝗻𝘁𝗲𝗿", callback_data="admin_broadcast", style="primary")],
         [InlineKeyboardButton("⟁  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels", style="primary"),
          InlineKeyboardButton("♛  𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins", style="primary")],
-        [InlineKeyboardButton("✕  𝗕𝗮𝗻",         callback_data="admin_ban", style="danger"),
-         InlineKeyboardButton("✓  𝗨𝗻𝗯𝗮𝗻",       callback_data="admin_unban", style="success")],
-        [InlineKeyboardButton("➤  𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁",  callback_data="admin_broadcast", style="primary"),
-         InlineKeyboardButton("⧉  𝗗𝗕 𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success")],
-        [InlineKeyboardButton("○  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗙𝗙" if bot_active() else "●  𝗧𝘂𝗿𝗻 𝗕𝗼𝘁 𝗢𝗡",
+        [InlineKeyboardButton("✕  𝗕𝗮𝗻  𝗨𝘀𝗲𝗿",   callback_data="admin_ban", style="danger"),
+         InlineKeyboardButton("✓  𝗨𝗻𝗯𝗮𝗻  𝗨𝘀𝗲𝗿", callback_data="admin_unban", style="success")],
+        [InlineKeyboardButton("⧉  𝗗𝗕  𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success"),
+         InlineKeyboardButton("○  𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗙𝗙" if bot_active() else "●  𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗡",
                               callback_data="admin_toggle_bot",
                               style="danger" if bot_active() else "success")],
     ])
@@ -2898,6 +2901,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    if context.user_data.get("admin_action") == "broadcast_compose" and is_admin(user.id):
+        await _reply_html(update.message,
+            "⚠  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝-𝚎 𝚜𝚑𝚞𝚍𝚑𝚞 <b>Text / Photo / Video / Voice</b> 𝚌𝚑𝚘𝚕𝚋𝚎. "
+            "𝙵𝚒𝚕𝚎 𝚙𝚊𝚝𝚑𝚊𝚕𝚎 𝚑𝚘𝚋𝚎 𝚗𝚊, 𝚊𝚋𝚊𝚛 𝚙𝚊𝚝𝚑𝚊𝚘.")
+        return
     if not bot_active() and not is_admin(user.id): return
     if is_banned(user.id): return
     if not context.user_data.get("waiting_for_html"):
@@ -2969,6 +2977,206 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _dev_info(update, context)
 
     # Statistics hidden from users — accessible via admin panel only
+
+# ══════════════════════════════════════════════════════
+#   BROADCAST CENTER  (upgraded 2026-12-27)
+#   Text / Photo / Video / Voice + caption, optional
+#   coloured link buttons, preview + confirm, report.
+# ══════════════════════════════════════════════════════
+_BC_COLOURS = {"blue": "primary", "primary": "primary",
+               "green": "success", "success": "success",
+               "red": "danger", "danger": "danger"}
+_BC_MAX_BUTTONS = 10
+
+def _bc_entities(entities):
+    out = []
+    for e in (entities or []):
+        try: out.append(e.to_dict())
+        except Exception: pass
+    return out
+
+def _bc_entity_objs(dicts):
+    objs = []
+    for d in (dicts or []):
+        try:
+            objs.append(MessageEntity(
+                type=d["type"], offset=d["offset"], length=d["length"],
+                url=d.get("url"), user=None, language=d.get("language"),
+                custom_emoji_id=d.get("custom_emoji_id")))
+        except Exception: pass
+    return objs or None
+
+def _bc_parse_buttons(text):
+    """Parse button lines. Returns (buttons, error_line_or_None).
+    Format per line:  Button Name - https://link
+                      Button Name | https://link | green
+    Optional colour word (blue/green/red) as last field."""
+    buttons = []
+    for raw in (text or "").strip().split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        if len(buttons) >= _BC_MAX_BUTTONS:
+            return None, line
+        parts = [p.strip() for p in re.split(r"\||\s+-\s+", line) if p.strip()]
+        style = "primary"
+        if parts and parts[-1].lower() in _BC_COLOURS and len(parts) >= 3:
+            style = _BC_COLOURS[parts.pop().lower()]
+        if len(parts) < 2:
+            return None, line
+        label, url = parts[0], parts[-1]
+        if not (url.startswith("https://") or url.startswith("http://")
+                or url.startswith("tg://")):
+            return None, line
+        if not label or len(label) > 64:
+            return None, line
+        buttons.append({"label": label, "url": url, "style": style})
+    if not buttons:
+        return None, (text or "").strip().split("\n")[0] if text else ""
+    return buttons, None
+
+def _bc_markup(buttons):
+    if not buttons:
+        return None
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"➤  {b['label']}", url=b["url"],
+                              style=b.get("style", "primary"))]
+        for b in buttons])
+
+async def _bc_send(bot, chat_id, draft):
+    """Send one broadcast draft (text/photo/video/voice) to a chat."""
+    markup = _bc_markup(draft.get("buttons"))
+    kind = draft.get("type", "text")
+    if kind == "photo":
+        return await bot.send_photo(
+            chat_id, draft["file_id"], caption=draft.get("caption") or None,
+            caption_entities=_bc_entity_objs(draft.get("entities")),
+            reply_markup=markup)
+    if kind == "video":
+        return await bot.send_video(
+            chat_id, draft["file_id"], caption=draft.get("caption") or None,
+            caption_entities=_bc_entity_objs(draft.get("entities")),
+            reply_markup=markup)
+    if kind == "voice":
+        return await bot.send_voice(
+            chat_id, draft["file_id"], caption=draft.get("caption") or None,
+            caption_entities=_bc_entity_objs(draft.get("entities")),
+            reply_markup=markup)
+    return await bot.send_message(
+        chat_id, draft.get("text", ""),
+        entities=_bc_entity_objs(draft.get("entities")),
+        reply_markup=markup)
+
+def _bc_ask_buttons_kb():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✚  𝗔𝗱𝗱  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", callback_data="admin_bc_addbtn", style="primary"),
+         InlineKeyboardButton("➤  𝗡𝗼  𝗕𝘂𝘁𝘁𝗼𝗻",   callback_data="admin_bc_nobtn", style="success")],
+        [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+    ])
+
+async def _bc_preview(update, context):
+    draft = context.user_data.get("broadcast_draft")
+    if not draft:
+        await context.bot.send_message(
+            update.effective_user.id, "○  𝙽𝚘 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚍𝚛𝚊𝚏𝚝. 𝚂𝚝𝚊𝚛𝚝 𝚊𝚐𝚊𝚒𝚗 𝚏𝚛𝚘𝚖 𝙰𝚍𝚖𝚒𝚗 𝙿𝚊𝚗𝚎𝚕.")
+        return
+    uid = update.effective_user.id
+    try:
+        await _bc_send(context.bot, uid, draft)   # exact user preview
+    except Exception as e:
+        await context.bot.send_message(
+            uid,
+            f"{_title('𝗣𝗥𝗘𝗩𝗜𝗘𝗪  𝗙𝗔𝗜𝗟𝗘𝗗', '⚠')}\n\n"
+            f"✕  {_esc(str(e)[:160])}\n➤  𝙿𝚕𝚎𝚊𝚜𝚎 𝚜𝚝𝚊𝚛𝚝 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚊𝚐𝚊𝚒𝚗.",
+            parse_mode=ParseMode.HTML)
+        context.user_data.pop("broadcast_draft", None)
+        return
+    nbtn = len(draft.get("buttons") or [])
+    await context.bot.send_message(
+        uid,
+        f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗣𝗥𝗘𝗩𝗜𝗘𝗪', '◈')}\n\n"
+        f"⬢  𝗧𝘆𝗽𝗲     ╌  <b>{_mono(draft.get('type','text').title())}</b>\n"
+        f"➤  𝗕𝘂𝘁𝘁𝗼𝗻𝘀  ╌  <b>{_digits(nbtn)}</b>\n"
+        f"◆  𝗨𝘀𝗲𝗿𝘀    ╌  <b>{_digits(len(db['users']))}</b>\n{RULE}\n"
+        "➤  𝚄𝚙𝚎𝚛 𝚙𝚛𝚎𝚟𝚒𝚎𝚠-𝚝𝚊𝚒 𝚞𝚜𝚎𝚛-𝚛𝚊 𝚙𝚊𝚋𝚎. 𝙲𝚘𝚗𝚏𝚒𝚛𝚖 𝚔𝚘𝚛𝚕𝚎 𝚜𝚑𝚘𝚋𝚊𝚒𝚔𝚎 𝚓𝚊𝚋𝚎.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("✓  𝗖𝗼𝗻𝗳𝗶𝗿𝗺  𝗦𝗲𝗻𝗱", callback_data="admin_bc_confirm", style="success")],
+            [InlineKeyboardButton("✚  𝗖𝗵𝗮𝗻𝗴𝗲  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", callback_data="admin_bc_addbtn", style="primary"),
+             InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+        ]))
+
+async def _bc_run(update, context):
+    draft = context.user_data.pop("broadcast_draft", None)
+    context.user_data.pop("admin_action", None)
+    if not draft:
+        await context.bot.send_message(
+            update.effective_user.id, "○  𝙽𝚘 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚍𝚛𝚊𝚏𝚝 𝚝𝚘 𝚜𝚎𝚗𝚍.")
+        return
+    total = len(db["users"]); ok = fail = 0; last_edit = 0.0
+    prog = await context.bot.send_message(
+        update.effective_user.id,
+        f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n●  𝚂𝚎𝚗𝚍𝚒𝚗𝚐  ╌  𝟎/{_digits(total)}",
+        parse_mode=ParseMode.HTML)
+    for uid in list(db["users"].keys()):
+        try:
+            await _bc_send(context.bot, uid, draft); ok += 1
+        except RetryAfter as e:
+            await asyncio.sleep(min(float(getattr(e, "retry_after", 1)) + 0.5, 30))
+            try:
+                await _bc_send(context.bot, uid, draft); ok += 1
+            except Exception:
+                fail += 1
+        except Exception:
+            fail += 1   # blocked / deleted / deactivated — counted, never crash
+        await asyncio.sleep(0.05)  # ~20 sends/s, under global rate limit
+        if total and ((ok + fail) % 20 == 0 or (ok + fail) == total) \
+                and time.monotonic() - last_edit >= 1.0:
+            last_edit = time.monotonic()
+            pct = int((ok + fail) * 100 / total)
+            await safe_edit(prog, _progress_text(
+                "𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧",
+                ["Prepare audience", "Send messages", "Complete"],
+                1 if (ok + fail) < total else 3, pct) +
+                f"\n\n✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>"
+                f"\n✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>"
+                f"\n◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>",
+                wait_on_429=False, parse_mode=ParseMode.HTML)
+    await safe_edit(
+        prog,
+        f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘', '✦')}\n\n"
+        f"✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>\n"
+        f"✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>\n"
+        f"◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>\n{RULE}\n"
+        "➤  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚏𝚒𝚗𝚒𝚜𝚑𝚎𝚍",
+        parse_mode=ParseMode.HTML)
+
+async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Photo / Video / Voice — only used by Broadcast compose."""
+    user = update.effective_user
+    if context.user_data.get("admin_action") != "broadcast_compose" \
+            or not is_admin(user.id):
+        return
+    msg = update.message
+    if msg.photo:
+        draft = {"type": "photo", "file_id": msg.photo[-1].file_id}
+    elif msg.video:
+        draft = {"type": "video", "file_id": msg.video.file_id}
+    elif msg.voice:
+        draft = {"type": "voice", "file_id": msg.voice.file_id}
+    else:
+        return
+    draft["caption"] = msg.caption or ""
+    draft["entities"] = _bc_entities(msg.caption_entities)
+    draft["buttons"] = []
+    context.user_data["broadcast_draft"] = draft
+    context.user_data.pop("admin_action", None)
+    await _reply_html(
+        msg,
+        f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗥𝗘𝗔𝗗𝗬', '✓')}\n\n"
+        f"⬢  𝗧𝘆𝗽𝗲  ╌  <b>{_mono(draft['type'].title())}</b>\n{RULE}\n"
+        "➤  𝙱𝚞𝚝𝚝𝚘𝚗 𝚊𝚍𝚍 𝚔𝚘𝚛𝚋𝚊, 𝚗𝚊𝚔𝚒 𝚋𝚞𝚝𝚝𝚘𝚗 𝚌𝚑𝚑𝚊𝚛𝚊𝚒 𝚙𝚊𝚝𝚑𝚊𝚋𝚊?",
+        reply_markup=_bc_ask_buttons_kb())
 
 # ══════════════════════════════════════════════════════
 #   ADMIN CALLBACK ROUTER
@@ -3084,12 +3292,54 @@ async def _admin_cb(update, context, data):
         await edit(f"{_title('𝗨𝗡𝗕𝗔𝗡  𝗨𝗦𝗘𝗥', '✓')}\n\n➤  𝚂𝚎𝚗𝚍 𝚝𝚑𝚎 𝚄𝚜𝚎𝚛 𝙸𝙳 𝚝𝚘 𝚞𝚗𝚋𝚊𝚗:")
 
     elif data == "admin_broadcast":
-        context.user_data["admin_action"] = "broadcast"
+        context.user_data["admin_action"] = "broadcast_compose"
+        context.user_data.pop("broadcast_draft", None)
         await edit(
-            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n"
-            "➤  𝚃𝚢𝚙𝚎 𝚢𝚘𝚞𝚛 𝚖𝚎𝚜𝚜𝚊𝚐𝚎. 𝚃𝚘 𝚊𝚍𝚍 𝚋𝚞𝚝𝚝𝚘𝚗𝚜:\n\n"
-            "◈  <code>Message text\nButton Label|https://link.com</code>"
-        )
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗘𝗡𝗧𝗘𝗥', '➤')}\n\n"
+            "➤  𝙿𝚊𝚝𝚑𝚊𝚘 𝚓𝚎𝚔𝚘𝚗𝚘 𝚎𝚔𝚝𝚊:\n\n"
+            "◈  𝗧𝗲𝘅𝘁  𝚖𝚎𝚜𝚜𝚊𝚐𝚎\n"
+            "◈  𝗣𝗵𝗼𝘁𝗼  /  𝗩𝗶𝗱𝗲𝗼  /  𝗩𝗼𝗶𝗰𝗲  (𝚌𝚊𝚙𝚝𝚒𝚘𝚗 𝚜𝚑𝚘𝚑𝚘)\n\n"
+            f"{RULE}\n"
+            "✦  𝚃𝚊𝚛𝚙𝚘𝚛 𝚋𝚞𝚝𝚝𝚘𝚗 𝚊𝚍𝚍 𝚔𝚘𝚛𝚊, 𝚙𝚛𝚎𝚟𝚒𝚎𝚠 𝚍𝚎𝚔𝚑𝚎 𝚌𝚘𝚗𝚏𝚒𝚛𝚖 𝚍𝚒𝚕𝚎𝚒 𝚜𝚑𝚘𝚋𝚊𝚒𝚔𝚎 𝚓𝚊𝚋𝚎.",
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger"),
+                 InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_back", style="primary")],
+            ]))
+
+    elif data == "admin_bc_addbtn":
+        if not context.user_data.get("broadcast_draft"):
+            await q.answer("○  No broadcast draft.", show_alert=True); return
+        context.user_data["admin_action"] = "broadcast_buttons"
+        await context.bot.send_message(
+            q.from_user.id,
+            f"{_title('𝗔𝗗𝗗  𝗕𝗨𝗧𝗧𝗢𝗡𝗦', '✚')}\n\n"
+            "➤  𝙴𝚔 𝚕𝚒𝚗𝚎-𝚎 𝚎𝚔𝚝𝚊 𝚔𝚘𝚛𝚎 𝚕𝚎𝚔𝚑𝚘:\n\n"
+            "◈  <code>Button Name - https://link.com</code>\n"
+            "◈  <code>Bot Open | https://t.me/AFHtmlDecryptBot | green</code>\n\n"
+            "⬢  𝗖𝗼𝗹𝗼𝘂𝗿: <code>blue</code> / <code>green</code> / <code>red</code> "
+            "(𝚗𝚊 𝚍𝚒𝚕𝚎 𝚋𝚕𝚞𝚎)\n"
+            f"⬢  𝗠𝗮𝘅 𝗯𝘂𝘁𝘁𝗼𝗻𝘀: <b>{_digits(_BC_MAX_BUTTONS)}</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+            ]))
+
+    elif data == "admin_bc_nobtn":
+        if not context.user_data.get("broadcast_draft"):
+            await q.answer("○  No broadcast draft.", show_alert=True); return
+        context.user_data["broadcast_draft"]["buttons"] = []
+        await _bc_preview(update, context)
+
+    elif data == "admin_bc_confirm":
+        await _bc_run(update, context)
+
+    elif data == "admin_bc_cancel":
+        context.user_data.pop("broadcast_draft", None)
+        context.user_data.pop("admin_action", None)
+        await context.bot.send_message(
+            q.from_user.id,
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗔𝗡𝗖𝗘𝗟𝗟𝗘𝗗', '✕')}\n\n○  𝙺𝚒𝚌𝚑𝚑𝚞 𝚙𝚊𝚝𝚑𝚊𝚗𝚘 𝚑𝚘𝚢𝚗𝚒.",
+            parse_mode=ParseMode.HTML, reply_markup=_panel_kb())
 
 # ══════════════════════════════════════════════════════
 #   ADMIN INPUT PROCESSOR
@@ -3173,36 +3423,38 @@ async def _process_admin_input(update, context, action, text):
             else: await _reply_text(update.message, "○  𝙸𝙳 𝚗𝚘𝚝 𝚒𝚗 𝚍𝚊𝚝𝚊𝚋𝚊𝚜𝚎.")
         except ValueError: await _reply_text(update.message, "✕  𝚂𝚎𝚗𝚍 𝚊 𝚟𝚊𝚕𝚒𝚍 𝚄𝚜𝚎𝚛 𝙸𝙳.")
 
-    elif action == "broadcast":
-        lines=text.strip().split("\n"); msg_lines=[]; btn_rows=[]
-        for line in lines:
-            if "|" in line:
-                p=line.split("|",1)
-                if p[1].strip().startswith("http"): btn_rows.append([InlineKeyboardButton(f"➤  {p[0].strip()}", url=p[1].strip(), style="primary")]); continue
-            msg_lines.append(line)
-        btxt="\n".join(msg_lines).strip(); markup=InlineKeyboardMarkup(btn_rows) if btn_rows else None
-        total=len(db["users"]); ok=fail=0; last_edit=0.0
-        prog=await _reply_html(update.message, f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n●  𝚂𝚎𝚗𝚍𝚒𝚗𝚐  ╌  𝟎/{_digits(total)}")
-        for uid in list(db["users"].keys()):
-            try: await context.bot.send_message(uid,btxt,reply_markup=markup); ok+=1
-            except: fail+=1
-            await asyncio.sleep(0.05)  # ~20 sends/s to stay under global rate limit
-            if ((ok+fail)%20==0 or (ok+fail)==total) and time.monotonic() - last_edit >= 1.0:
-                last_edit = time.monotonic()
-                pct = int((ok+fail) * 100 / total) if total else 100
-                await safe_edit(prog, _progress_text(
-                    "𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧",
-                    ["Prepare audience", "Send messages", "Complete"],
-                    1 if (ok+fail) < total else 3, pct) +
-                    f"\n\n✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>"
-                    f"\n✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>"
-                    f"\n◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>",
-                    wait_on_429=False, parse_mode=ParseMode.HTML)
-        await safe_edit(
-            prog,
-            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘', '✦')}\n\n"
-            f"✓  𝗦𝗲𝗻𝘁    ╌  <b>{_digits(ok)}</b>\n✕  𝗙𝗮𝗶𝗹𝗲𝗱  ╌  <b>{_digits(fail)}</b>\n◆  𝗧𝗼𝘁𝗮𝗹   ╌  <b>{_digits(total)}</b>\n{RULE}\n➤  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚏𝚒𝚗𝚒𝚜𝚑𝚎𝚍",
-            parse_mode=ParseMode.HTML)
+    elif action == "broadcast_compose":
+        if not text.strip():
+            context.user_data["admin_action"] = "broadcast_compose"
+            await _reply_text(update.message, "⚠  𝙴𝚖𝚙𝚝𝚢 𝚖𝚎𝚜𝚜𝚊𝚐𝚎. 𝚃𝚎𝚡𝚝 / 𝙿𝚑𝚘𝚝𝚘 / 𝚅𝚒𝚍𝚎𝚘 / 𝚅𝚘𝚒𝚌𝚎 𝚙𝚊𝚝𝚑𝚊𝚘.")
+            return
+        context.user_data["broadcast_draft"] = {
+            "type": "text", "text": text,
+            "entities": _bc_entities(update.message.entities), "buttons": []}
+        await _reply_html(
+            update.message,
+            f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗥𝗘𝗔𝗗𝗬', '✓')}\n\n"
+            f"⬢  𝗧𝘆𝗽𝗲  ╌  <b>{_mono('Text')}</b>\n{RULE}\n"
+            "➤  𝙱𝚞𝚝𝚝𝚘𝚗 𝚊𝚍𝚍 𝚔𝚘𝚛𝚋𝚊, 𝚗𝚊𝚔𝚒 𝚋𝚞𝚝𝚝𝚘𝚗 𝚌𝚑𝚑𝚊𝚛𝚊𝚒 𝚙𝚊𝚝𝚑𝚊𝚋𝚊?",
+            reply_markup=_bc_ask_buttons_kb())
+
+    elif action == "broadcast_buttons":
+        buttons, bad = _bc_parse_buttons(text)
+        if buttons is None:
+            context.user_data["admin_action"] = "broadcast_buttons"  # stay in state
+            await _reply_html(
+                update.message,
+                f"{_title('𝗕𝗨𝗧𝗧𝗢𝗡  𝗙𝗢𝗥𝗠𝗔𝗧  𝗩𝗨𝗟', '⚠')}\n\n"
+                f"✕  𝙴𝚒 𝚕𝚒𝚗𝚎-𝚝𝚊 𝚋𝚞𝚓𝚑𝚒𝚗𝚒: <code>{_esc(str(bad)[:80])}</code>\n\n"
+                "➤  𝙴𝚟𝚊𝚋𝚎 𝚕𝚎𝚔𝚑𝚘, 𝚎𝚔 𝚕𝚒𝚗𝚎-𝚎 𝚎𝚔𝚝𝚊:\n\n"
+                "◈  <code>Button Name - https://link.com</code>\n"
+                "◈  <code>Bot Open | https://t.me/AFHtmlDecryptBot | green</code>")
+            return
+        if not context.user_data.get("broadcast_draft"):
+            await _reply_text(update.message, "○  𝙽𝚘 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚍𝚛𝚊𝚏𝚝. 𝚂𝚝𝚊𝚛𝚝 𝚊𝚐𝚊𝚒𝚗.")
+            return
+        context.user_data["broadcast_draft"]["buttons"] = buttons
+        await _bc_preview(update, context)
 
 # ══════════════════════════════════════════════════════
 #   MAIN
@@ -3216,6 +3468,7 @@ def main():
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CallbackQueryHandler(handle_callback))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
+    app.add_handler(MessageHandler(filters.PHOTO | filters.VIDEO | filters.VOICE, handle_media))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     logger.info("Bot polling started.")
     app.run_polling(drop_pending_updates=True)
