@@ -828,10 +828,11 @@ def decode_base_777(html: str) -> str:
 
 
 # ══════════════════════════════════════════════════════
-#   TMS CYBER ENGINE  (symbol map + reverse Base64 + XOR/shift)
+#   TMS CYBER ENGINE  (old 7-layer + new TMS9X/TALHA 9X,
+#   one engine for both versions; static, no JS execution)
 # ══════════════════════════════════════════════════════
-def detect_tms_cyber(html: str) -> bool:
-    """Identify TMS CYBER's seven-layer symbol-mapped payload wrapper."""
+def _detect_tms_cyber_old(html: str) -> bool:
+    """Identify the old TMS CYBER seven-layer symbol-mapped wrapper."""
     return all(re.search(pattern, html, re.I) for pattern in (
         r'const\s+_0xstd\s*=',
         r'const\s+_0xemj\s*=\s*\[',
@@ -843,9 +844,41 @@ def detect_tms_cyber(html: str) -> bool:
     ))
 
 
-def decode_tms_cyber(html: str) -> str:
-    """Decode TMS CYBER as bytes/strings only; do not execute its JavaScript."""
-    if not detect_tms_cyber(html):
+def _tms9x_suffix(html: str):
+    """Return the randomized variable suffix of a TMS9X wrapper, or None.
+
+    New variant (TALHA SAIF 9X / @TMS9XEncryptBot) randomizes every
+    _0x name with one shared suffix, stores the payload as a chunk
+    array joined with .join(''), and uses seedA/seedB + a multi-byte
+    key instead of the old seed/step/shift constants.
+    """
+    if not any(marker in html for marker in (
+            "@TMS9XEncryptBot", "TMS9X_CREDIT_GUARD", "__mahde_loader")):
+        return None
+    match = re.search(r'const\s+_0xstd([A-Za-z0-9]+)\s*=', html)
+    if not match:
+        return None
+    suffix = re.escape(match.group(1))
+    if all(re.search(pattern, html) for pattern in (
+            r'const\s+_0xemj' + suffix + r'\s*=\s*\[',
+            r'const\s+_0xdata' + suffix + r'\s*=\s*\[',
+            r'\]\s*\.join\s*\(',
+            r'const\s+_0xseedA' + suffix + r'\s*=\s*\d+',
+            r'const\s+_0xseedB' + suffix + r'\s*=\s*\d+',
+            r'const\s+_0xkey' + suffix + r'\s*=\s*\[',
+    )):
+        return match.group(1)
+    return None
+
+
+def detect_tms_cyber(html: str) -> bool:
+    """One TMS CYBER engine: old version and new TMS9X version."""
+    return _detect_tms_cyber_old(html) or _tms9x_suffix(html) is not None
+
+
+def _decode_tms_cyber_old(html: str) -> str:
+    """Decode old TMS CYBER as bytes/strings only; never execute its JS."""
+    if not _detect_tms_cyber_old(html):
         raise ValueError("TMS CYBER wrapper not found")
     symbols_match = re.search(r'const\s+_0xemj\s*=\s*(\[[\s\S]*?\])\s*;', html)
     data_match = re.search(r'const\s+_0xdata\s*=\s*("(?:\\.|[^"\\])*")\s*;', html)
@@ -892,13 +925,162 @@ def decode_tms_cyber(html: str) -> str:
     return decoded.strip() + "\n"
 
 
+_TMS9X_WRAP_RX = re.compile(
+    r'var _k=(\d+),_b=\[([\d,\s]+)\][\s\S]*?\(_k\+(\d+)\)&255')
+
+
+def _tms9x_unwrap_byte_array(body: str):
+    """Statically undo one inner var _k/_b rolling-XOR eval wrapper."""
+    match = _TMS9X_WRAP_RX.search(body)
+    if not match:
+        return None
+    numbers = [int(x) for x in match.group(2).split(",") if x.strip()]
+    if not numbers or len(numbers) > 4_000_000:
+        return None
+    current = int(match.group(1)) & 0xFF
+    increment = int(match.group(3)) & 0xFF
+    output = bytearray(len(numbers))
+    for i, value in enumerate(numbers):
+        output[i] = (value & 0xFF) ^ current
+        current = (current + increment) & 0xFF
+    try:
+        return output.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
+def _tms9x_resolve_wrapper(body: str, depth: int = 0):
+    """Classify an inner wrapper: ('style', css) / ('js', code) / ('remove', '')."""
+    decoded = _tms9x_unwrap_byte_array(body)
+    if decoded is None:
+        return None
+    if "createElement('style')" in decoded or 'createElement("style")' in decoded:
+        css = _tms9x_unwrap_byte_array(decoded)
+        return ("style", css) if css is not None else None
+    if _TMS9X_WRAP_RX.search(decoded) and depth < 5:
+        return _tms9x_resolve_wrapper(decoded, depth + 1)
+    if ("contextmenu" in decoded and "preventDefault" in decoded
+            and ("copy" in decoded or "console.clear" in decoded)):
+        return ("remove", "")  # anti-copy / console-clear protection script
+    return ("js", decoded)
+
+
+def _tms9x_clean_inner(decoded: str) -> str:
+    """Unwrap inner byte-array scripts; drop watermark + anti-copy."""
+    def replace(match):
+        attrs, body = match.group(1), match.group(2)
+        if "src=" in attrs:
+            return match.group(0)
+        resolved = _tms9x_resolve_wrapper(body)
+        if resolved is None:
+            return match.group(0)
+        kind, content = resolved
+        if kind == "remove":
+            return ""
+        if kind == "style":
+            return "<style>\n" + content.strip() + "\n</style>"
+        return "<script" + attrs + ">\n" + content.strip() + "\n</script>"
+
+    cleaned = re.sub(r'<script\b([^>]*)>([\s\S]*?)</script>', replace,
+                     decoded, flags=re.I)
+    cleaned = re.sub(r'<div[^>]*data-mahde[^>]*>[\s\S]*?</div>', "",
+                     cleaned, flags=re.I)
+    return cleaned
+
+
+def _decode_tms9x(html: str) -> str:
+    """Decode the new TMS9X/TALHA 9X variant statically (no JS execution)."""
+    suffix = _tms9x_suffix(html)
+    if suffix is None:
+        raise ValueError("TMS9X wrapper not found")
+    esc = re.escape(suffix)
+
+    std_match = re.search(
+        r'const\s+_0xstd' + esc + r'\s*=\s*("(?:\\.|[^"\\])*")\s*;', html)
+    symbols_match = re.search(
+        r'const\s+_0xemj' + esc + r'\s*=\s*(\[[\s\S]*?\])\s*;', html)
+    data_match = re.search(
+        r'const\s+_0xdata' + esc + r'\s*=\s*(\[[\s\S]*?\])\s*\.join\s*\(', html)
+    key_match = re.search(
+        r'const\s+_0xkey' + esc + r'\s*=\s*(\[[^\]]*\])\s*;', html)
+    if not (std_match and symbols_match and data_match and key_match):
+        raise ValueError("TMS9X symbol table, payload or key not found")
+
+    standard = json.loads(std_match.group(1))
+    symbols = json.loads(symbols_match.group(1))
+    chunks = json.loads(data_match.group(1))
+    key = json.loads(key_match.group(1))
+    if (len(symbols) != len(standard) or not key
+            or not all(isinstance(c, str) for c in chunks)
+            or not all(isinstance(k, int) for k in key)):
+        raise ValueError("Invalid TMS9X symbol table, payload or key")
+    data = "".join(chunks)
+    if len(data) > 24_000_000:
+        raise ValueError("TMS9X payload too large")
+
+    def constant(name):
+        match = re.search(r'const\s+' + name + esc + r'\s*=\s*(\d+)\s*;', html)
+        if not match:
+            raise ValueError(f"TMS9X constant {name} not found")
+        return int(match.group(1)) & 0xFF
+
+    def increment(name, default):
+        match = re.search(
+            r'_0xcurr' + name + esc + r'\s*\+\s*(\d+)\)\s*&\s*0xFF', html)
+        return (int(match.group(1)) & 0xFF) if match else default
+
+    symbol_map = dict(zip(symbols, standard))
+    symbol_map["•"] = "="
+    encoded = "".join(symbol_map.get(char, char) for char in data)
+    try:
+        binary = base64.b64decode(encoded, validate=True)
+    except Exception as exc:
+        raise ValueError(f"TMS9X Base64 reconstruction failed: {exc}") from exc
+    if len(binary) > 18_000_000:
+        raise ValueError("TMS9X payload too large")
+
+    # Layer 2 undo: rolling XOR with seedB; then undo byte reversal.
+    stage = bytearray(len(binary))
+    current, step_b = constant("_0xseedB"), increment("B", 53)
+    for i, value in enumerate(binary):
+        stage[i] = value ^ current
+        current = (current + step_b) & 0xFF
+    unreversed = stage[::-1]
+    # Layer 1 undo: rolling XOR with seedA.
+    output = bytearray(len(unreversed))
+    current, step_a = constant("_0xseedA"), increment("A", 31)
+    for i, value in enumerate(unreversed):
+        output[i] = value ^ current
+        current = (current + step_a) & 0xFF
+    # Layer 0 undo: repeating multi-byte key + position mix.
+    for i in range(len(output)):
+        output[i] ^= (key[i % len(key)] & 0xFF) ^ (i & 255)
+    try:
+        decoded = output.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"TMS9X output is not UTF-8: {exc}") from exc
+
+    decoded = _tms9x_clean_inner(decoded)
+    if len(decoded) < 100 or not re.search(
+            r'<(?:!doctype\s+html|html\b|body\b)', decoded, re.I):
+        raise ValueError("TMS9X result did not contain valid HTML")
+    return decoded.strip() + "\n"
+
+
+def decode_tms_cyber(html: str) -> str:
+    """TMS CYBER engine: new TMS9X files and old TMS files both decode."""
+    if _tms9x_suffix(html) is not None:
+        return _decode_tms9x(html)
+    return _decode_tms_cyber_old(html)
+
+
 _TMS_STEPS = ["Read TMS symbol map", "Reverse Base64 layers",
               "XOR shift decrypt", "Save decoded file"]
 
 def _tms_cyber_msg(step):
     pct = [30, 55, 80, 100][min(step, 3)]
     return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _TMS_STEPS, step, pct,
-                          symbol="⛨", footer="◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS 7-Layer Cipher")
+                          symbol="⛨", footer="◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X)")
 
 # ══════════════════════════════════════════════════════
 #   EXTRA ENGINES  (ported from SHAFIN PREMIUM DECODER;
@@ -1563,7 +1745,7 @@ _ENGINE_UI = {
     "tms_cyber": ("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⛨",
                   ["Read TMS symbol map", "Reverse Base64 layers",
                    "XOR shift decrypt", "Save decoded file"],
-                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS 7-Layer Cipher"),
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X)"),
     "custom":    ("𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
                   ["Read HB cipher wrapper", "XOR decrypt payload",
                    "Clean nested scripts", "Save decoded file"],

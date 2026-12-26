@@ -8,7 +8,8 @@ ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTH
 ## 20টা decoder engine
 
 মোট 20টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
-ENG SAYED আর CyberBotHub HVM6 engine।
+ENG SAYED আর CyberBotHub HVM6 engine। TMS CYBER engine এখন পুরনো
+TMS version আর নতুন TMS9X (TALHA 9X) version — দুইটাই decode করে।
 
 ## নতুন clean design
 
