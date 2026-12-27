@@ -52,12 +52,12 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 
 ## নতুন clean design
 
-- রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
+- Premium custom emoji design (2026-12-28): bot owner-এর Telegram Premium থাকায় message/caption আর button-এ Premium emoji (Bot API 9.4), stylish font সহ। Premium শেষ হলে বা Telegram reject করলে নিজে থেকেই plain emoji fallback-এ চলে যায়, bot ভাঙে না। বন্ধ করতে `.env`-এ `PREMIUM_EMOJI=off`
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
 - Welcome, Force Join, Decode Failed, Decode Successful (screenshot preview না এলে), No Encryption / Already Decoded আর premium Dhiraj_Decoder Engine decode screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
 - GIF banner গুলো repo-তে `assets/*.gif.b64` text file হিসেবে থাকে, bot চালু হলে নিজে `assets/*.gif` বানিয়ে নেয়। প্রথমবার পাঠানোর পর Telegram file ID database-এ save থাকে, তাই পরে banner সাথে সাথে আসে।
-- পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই, ওগুলো এখন ignore হয়। ZIP package-এ আগের database (`database.pkl`) আছে,
+- পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই। ZIP package-এ আগের database (`database.pkl`) আছে,
 কিন্তু public GitHub repo-তে user data-র সুরক্ষায় database রাখা হয়নি।
 
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)

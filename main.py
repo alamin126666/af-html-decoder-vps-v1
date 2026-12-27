@@ -25,12 +25,152 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-# Symbol-rich UI: Unicode symbols only (no colored emoji, no premium emoji).
+# Premium emoji UI (2026-12-28): owner has Telegram Premium, so the bot
+# uses Premium custom emoji (Bot API 9.4) instead of Unicode symbols.
+# IDs newly selected from public catalogs (crubly/bftg-skill,
+# abbosahmad/telegram-premium-emojis on GitHub) - old emoji_icons.json
+# IDs are NOT used. Every send falls back to plain emoji/symbol text
+# if Telegram rejects custom emoji (e.g. Premium expires), so the bot
+# never breaks. Set PREMIUM_EMOJI=off in .env to disable.
 # Font system: titles/labels in mathematical bold sans, greetings in script,
 # technical/body lines in monospace, section headers bold sans, styled digits.
 # Colored Telegram button styles: primary=blue, success=green, danger=red.
 _BUTTON_STYLES = {"primary", "success", "danger"}
 RULE = "━" * 22
+
+# ── Premium custom emoji map: semantic name -> (custom_emoji_id, fallback)
+_PREMIUM_EMOJI_ON = os.environ.get("PREMIUM_EMOJI", "on").strip().lower() not in ("off", "0", "false", "no")
+_PE = {
+    "brand":     ("5472164874886846699", "✨"),
+    "welcome":   ("6041731551845159060", "🎉"),
+    "decode":    ("5940433880585605708", "⚡"),
+    "engine":    ("5870982283724328568", "⚙️"),
+    "success":   ("5427009714745517609", "✅"),
+    "failed":    ("5465665476971471368", "❌"),
+    "warning":   ("5258474669769497337", "⚠️"),
+    "info":      ("5258503720928288433", "ℹ️"),
+    "pending":   ("5258419835922030550", "⏳"),
+    "loading":   ("5260687119092817530", "🔄"),
+    "premium":   ("5467406098367521267", "👑"),
+    "diamond":   ("5807465992363710697", "💎"),
+    "star":      ("5874948844935974490", "⭐"),
+    "broadcast": ("6039422865189638057", "📣"),
+    "channel":   ("6039450962865688331", "📣"),
+    "admin":     ("5870772616305839506", "👥"),
+    "developer": ("5870994129244131212", "👤"),
+    "stats":     ("5877485980901971030", "📊"),
+    "back":      ("5877536313623711363", "⬅️"),
+    "add":       ("5839380464116175529", "✏️"),
+    "remove":    ("5258130763148172425", "🗑"),
+    "ban":       ("5893192487324880883", "🚫"),
+    "unban":     ("5891207662678317861", "✅"),
+    "database":  ("5884479287171485878", "📦"),
+    "lock":      ("6037249452824072506", "🔒"),
+    "unlock":    ("6037496202990194718", "🔓"),
+    "file":      ("5870528606328852614", "📁"),
+    "link":      ("5769289093221454192", "🔗"),
+    "search":    ("5260341314095947411", "🔍"),
+    "photo":     ("6035128606563241721", "🖼"),
+    "download":  ("5258336354642697821", "⬇️"),
+    "send":      ("5260652420052032852", "⬆️"),
+    "bot":       ("5258093637450866522", "🤖"),
+    "target":    ("5350460637182993292", "🎯"),
+    "fire":      ("6008118472066732010", "🔥"),
+    "rocket":    ("5875506366050734240", "🚀"),
+    "home":      ("5807868868886009920", "🏠"),
+    "joined":    ("5774022692642492953", "✅"),
+    "eye":       ("6037397706505195857", "👁"),
+    "attach":    ("5260730055880876557", "📎"),
+    "check":     ("5920052658743283381", "✅"),
+    "cross":     ("5258226313285607065", "❌"),
+    "lightning": ("5843553939672274145", "⚡"),
+}
+# Legacy Unicode symbol -> premium semantic (texts keep their symbols in
+# source; _premiumize swaps them at send time, fallback keeps the glyph).
+_SYMBOL_PE = {
+    "⟡": "brand", "✧": "brand", "◆": "diamond", "◈": "diamond",
+    "⬢": "engine", "⬣": "engine", "⬡": "engine", "⬥": "engine",
+    "⟁": "decode", "⌘": "developer", "♛": "premium", "✦": "star",
+    "✕": "cross", "✓": "check", "➤": "send", "⛨": "lock",
+    "⧉": "file", "○": "pending", "●": "loading", "⚠": "warning",
+    "✚": "add", "◀": "back", "⍟": "stats", "⬣": "engine",
+    "⫸": "lightning", "⸻": "link", "⟲": "loading",
+}
+
+def _pe(name):
+    """Premium emoji HTML tag for a semantic name (fallback glyph inside)."""
+    eid, fb = _PE.get(name, (None, "✨"))
+    if not _PREMIUM_EMOJI_ON or not eid:
+        return fb
+    return f'<tg-emoji emoji-id="{eid}">{fb}</tg-emoji>'
+
+def _pe_icon(name):
+    """icon_custom_emoji_id for buttons, or None when premium is off."""
+    if not _PREMIUM_EMOJI_ON:
+        return None
+    return _PE.get(name, (None,))[0]
+
+def _premiumize(text):
+    """Swap legacy symbol glyphs in bot HTML text for premium emoji tags."""
+    if not _PREMIUM_EMOJI_ON or not text:
+        return text
+    for sym, name in _SYMBOL_PE.items():
+        if sym in text:
+            text = text.replace(sym, _pe(name))
+    return text
+
+def _depremiumize(text):
+    """Strip tg-emoji tags back to their fallback glyph (retry path)."""
+    if not text:
+        return text
+    return re.sub(r'<tg-emoji emoji-id="\d+">(.*?)</tg-emoji>', r"\1", text)
+
+def _strip_markup_icons(markup):
+    """Copy of a keyboard markup without icon_custom_emoji_id (retry path)."""
+    if markup is None:
+        return None
+    try:
+        rows = []
+        for row in markup.inline_keyboard:
+            rows.append([InlineKeyboardButton(
+                b.text, url=b.url, callback_data=b.callback_data,
+                switch_inline_query=b.switch_inline_query,
+                style=getattr(b, "style", None)) for b in row])
+        return InlineKeyboardMarkup(rows)
+    except Exception:
+        pass
+    try:
+        rows = [[KeyboardButton(text=b.text, style=getattr(b, "style", None))
+                 for b in row] for row in markup.keyboard]
+        return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+    except Exception:
+        return markup
+
+def _has_premium(text, markup):
+    if text and "<tg-emoji" in str(text):
+        return True
+    try:
+        return any(getattr(b, "icon_custom_emoji_id", None)
+                   for row in markup.inline_keyboard for b in row)
+    except Exception:
+        pass
+    try:
+        return any(getattr(b, "icon_custom_emoji_id", None)
+                   for row in markup.keyboard for b in row)
+    except Exception:
+        return False
+
+async def _premium_call(factory, text=None, markup=None):
+    """Run factory(premium_bool); on BadRequest with premium content,
+    retry once with plain fallback text / icon-less buttons."""
+    try:
+        return await factory(True)
+    except BadRequest:
+        if _has_premium(text, markup):
+            logger.warning("Premium emoji rejected - retrying plain fallback")
+            return await factory(False)
+        raise
+
 
 def _styled(text, upper, lower, digits=None):
     out = []
@@ -55,12 +195,13 @@ def _button_style(setting, fallback="primary"):
     return value if value in _BUTTON_STYLES else fallback
 
 def _title(text, symbol="⟡"):
+    icon = _pe(_SYMBOL_PE.get(symbol, "brand"))
     return (f"╔{'═' * 22}╗\n"
-            f"   {symbol}  <b>{text}</b>  {symbol}\n"
+            f"   {icon}  <b>{text}</b>  {icon}\n"
             f"╚{'═' * 22}╝")
 
 def _section(text, symbol="⬢"):
-    return f"{symbol}  <b>{text}</b>"
+    return f"{_pe(_SYMBOL_PE.get(symbol, 'engine'))}  <b>{text}</b>"
 
 def _bar(pct):
     pct = max(0, min(100, int(pct)))
@@ -69,9 +210,9 @@ def _bar(pct):
 
 def _progress_text(engine, steps, cur, pct, symbol="⟁", footer=None):
     lines = [_title(engine, symbol), "",
-             f"{symbol}  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
+             f"{_pe(_SYMBOL_PE.get(symbol, 'decode'))}  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
     for i, label in enumerate(steps):
-        mark = "✓" if i < cur else ("●" if i == cur else "○")
+        mark = _pe("success") if i < cur else (_pe("loading") if i == cur else _pe("pending"))
         suffix = "…" if i == cur else ""
         lines.append(f"{mark}  {_mono(label)}{suffix}")
     lines += ["", RULE]
@@ -80,13 +221,50 @@ def _progress_text(engine, steps, cur, pct, symbol="⟁", footer=None):
     return "\n".join(lines)
 
 async def _reply_html(message, text, **kwargs):
-    return await message.reply_text(text, parse_mode=ParseMode.HTML, **kwargs)
+    markup = kwargs.get("reply_markup")
+    ptext = _premiumize(text)
+    async def go(premium):
+        kw = dict(kwargs)
+        if not premium:
+            kw["reply_markup"] = _strip_markup_icons(markup)
+        return await message.reply_text(
+            ptext if premium else _depremiumize(ptext),
+            parse_mode=ParseMode.HTML, **kw)
+    return await _premium_call(go, ptext, markup)
 
 async def _reply_text(message, text, **kwargs):
-    return await message.reply_text(text, **kwargs)
+    markup = kwargs.get("reply_markup")
+    ptext = _premiumize(_esc(str(text)))
+    async def go(premium):
+        kw = dict(kwargs)
+        if not premium:
+            kw["reply_markup"] = _strip_markup_icons(markup)
+        return await message.reply_text(
+            ptext if premium else _depremiumize(ptext),
+            parse_mode=ParseMode.HTML, **kw)
+    return await _premium_call(go, ptext, markup)
 
-def _menu_button(text, style):
-    return KeyboardButton(text=text, style=style)
+async def _send_html(bot, chat_id, text, **kwargs):
+    markup = kwargs.get("reply_markup")
+    ptext = _premiumize(text)
+    async def go(premium):
+        kw = dict(kwargs)
+        kw.pop("parse_mode", None)
+        if not premium:
+            kw["reply_markup"] = _strip_markup_icons(markup)
+        return await bot.send_message(
+            chat_id, ptext if premium else _depremiumize(ptext),
+            parse_mode=ParseMode.HTML, **kw)
+    return await _premium_call(go, ptext, markup)
+
+def _menu_button(text, style, icon=None):
+    return KeyboardButton(text=text, style=style,
+                          icon_custom_emoji_id=_pe_icon(icon) if icon else None)
+
+def _ib(text, icon=None, style="primary", **kwargs):
+    return InlineKeyboardButton(
+        text, style=style,
+        icon_custom_emoji_id=_pe_icon(icon) if icon else None, **kwargs)
 
 # ── Animated GIF banners (welcome, force-join, failed, success, already,
 #    premium Dhiraj_Decoder Engine decode) ─
@@ -140,6 +318,7 @@ async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
     only as a last-resort fallback if the re-upload itself fails.
     """
     _ensure_banner_assets()
+    caption = _premiumize(caption)
     cache = db.setdefault("banner_file_ids", {})
     entry = cache.get(key)
     gif_path = os.path.join(ASSETS_DIR, _BANNERS[key])
@@ -165,15 +344,18 @@ async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
             attempts.append(("cache", cached_id))
     for kind, attempt in attempts:
         try:
-            if kind == "file":
-                with open(gif_path, "rb") as f:
-                    msg = await bot.send_animation(
-                        chat_id, animation=f, caption=caption,
-                        parse_mode=ParseMode.HTML, reply_markup=reply_markup)
-            else:
-                msg = await bot.send_animation(
-                    chat_id, animation=attempt, caption=caption,
-                    parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+            async def _anim(premium, kind=kind, attempt=attempt):
+                cap = caption if premium else _depremiumize(caption)
+                mk = reply_markup if premium else _strip_markup_icons(reply_markup)
+                if kind == "file":
+                    with open(gif_path, "rb") as f:
+                        return await bot.send_animation(
+                            chat_id, animation=f, caption=cap,
+                            parse_mode=ParseMode.HTML, reply_markup=mk)
+                return await bot.send_animation(
+                    chat_id, animation=attempt, caption=cap,
+                    parse_mode=ParseMode.HTML, reply_markup=mk)
+            msg = await _premium_call(_anim, caption, reply_markup)
             anim = getattr(msg, "animation", None)
             file_id = getattr(anim, "file_id", None)
             if file_id and kind == "file":
@@ -189,8 +371,7 @@ async def _send_banner(bot, chat_id, key, caption, reply_markup=None):
             if kind == "cache" and cache_valid:
                 cache.pop(key, None)
                 save_db(db)
-    return await bot.send_message(
-        chat_id, caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+    return await _send_html(bot, chat_id, caption, reply_markup=reply_markup)
 
 # ══════════════════════════════════════════════════════
 #   RATE-LIMIT-SAFE  editMessageText  WRAPPER
@@ -207,6 +388,8 @@ async def safe_edit(msg, text, wait_on_429=True, **kwargs):
     This wrapper sleeps for the server-mandated delay (plus a 0.5 s
     safety margin) and tries up to 3 times before giving up quietly.
     """
+    if kwargs.get("parse_mode") == ParseMode.HTML:
+        text = _premiumize(text)
     for attempt in range(3):
         try:
             await msg.edit_text(text, **kwargs)
@@ -218,7 +401,14 @@ async def safe_edit(msg, text, wait_on_429=True, **kwargs):
             logger.warning(f"Rate-limited (429) — sleeping {wait:.1f}s (attempt {attempt+1})")
             await asyncio.sleep(wait)
         except BadRequest:
-            # "Message is not modified" or similar — not an error worth retrying
+            if "<tg-emoji" in str(text) or _has_premium(None, kwargs.get("reply_markup")):
+                try:
+                    kw = dict(kwargs)
+                    kw["reply_markup"] = _strip_markup_icons(kw.get("reply_markup"))
+                    await msg.edit_text(_depremiumize(text), **kw)
+                except Exception:
+                    pass
+            # "Message is not modified" or similar — not worth more retries
             return
         except Exception:
             return
@@ -315,20 +505,20 @@ def check_node_js():
 def channels_inline_kb(missing):
     rows = []
     for ch in missing:
-        label = f"◈  {ch.get('name', 'Channel')}"
-        rows.append([InlineKeyboardButton(label, url=ch.get("link", ""), style="primary")])
+        rows.append([_ib(str(ch.get('name', 'Channel')), "channel",
+                         url=ch.get("link", ""))])
     return InlineKeyboardMarkup(rows)
 
 def joined_reply_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button("✓  𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "success")]],
+        [[_menu_button("𝗜'𝘃𝗲 𝗝𝗼𝗶𝗻𝗲𝗱 𝗔𝗹𝗹 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "success", "joined")]],
         resize_keyboard=True, one_time_keyboard=True
     )
 
 def main_kb():
     return ReplyKeyboardMarkup(
-        [[_menu_button("⟁  𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "primary"),
-          _menu_button("⌘  𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "success")]],
+        [[_menu_button("𝗛𝗧𝗠𝗟 𝗗𝗲𝗰𝗼𝗱𝗲𝗿", "primary", "decode"),
+          _menu_button("𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "success", "developer")]],
         resize_keyboard=True,
     )
 
@@ -374,8 +564,8 @@ def join_text(missing, note=None):
 async def send_force_join(bot, chat_id, missing, note=None):
     await _send_banner(bot, chat_id, "join", join_text(missing, note),
                        reply_markup=channels_inline_kb(missing))
-    await bot.send_message(chat_id, "➤  𝙰𝚏𝚝𝚎𝚛 𝚓𝚘𝚒𝚗𝚒𝚗𝚐, 𝚙𝚛𝚎𝚜𝚜 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚌𝚘𝚗𝚝𝚒𝚗𝚞𝚎.",
-                           reply_markup=joined_reply_kb())
+    await _send_html(bot, chat_id, "➤  𝙰𝚏𝚝𝚎𝚛 𝚓𝚘𝚒𝚗𝚒𝚗𝚐, 𝚙𝚛𝚎𝚜𝚜 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚌𝚘𝚗𝚝𝚒𝚗𝚞𝚎.",
+                     reply_markup=joined_reply_kb())
 
 def ban_text(uid):
     return (
@@ -2782,7 +2972,7 @@ async def _send_already_decoded(update, context, fname, raw, from_link):
         doc.name = "index.html"
         await update.message.reply_document(
             document=doc, filename="index.html",
-            caption=(
+            caption=_premiumize(
                 f"{_title('𝗔𝗟𝗥𝗘𝗔𝗗𝗬  𝗗𝗘𝗖𝗢𝗗𝗘𝗗', '✓')}\n\n"
                 "◈  𝗙𝗶𝗹𝗲    ╌  <code>index.html</code>\n"
                 f"{RULE}\n"
@@ -3043,15 +3233,17 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
                 try:
                     photo_file = io.BytesIO(screenshot)
                     photo_file.name = "screenshot.jpg"
-                    await update.message.reply_photo(
-                        photo=photo_file,
-                        caption=(
-                            f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
-                            f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
-                            "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚋𝚎𝚕𝚘𝚠"
-                        ),
-                        parse_mode=ParseMode.HTML,
-                    )
+                    _cap = _premiumize(
+                        f"{_title('𝗣𝗔𝗚𝗘  𝗦𝗖𝗥𝗘𝗘𝗡𝗦𝗛𝗢𝗧', '✦')}\n\n"
+                        f"◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                        "➤  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚋𝚎𝚕𝚘𝚠")
+                    async def _photo(premium):
+                        pf = io.BytesIO(screenshot); pf.name = "screenshot.jpg"
+                        return await update.message.reply_photo(
+                            photo=pf,
+                            caption=_cap if premium else _depremiumize(_cap),
+                            parse_mode=ParseMode.HTML)
+                    await _premium_call(_photo, _cap, None)
                     photo_sent = True
                 except Exception as e:
                     logger.warning(
@@ -3074,19 +3266,20 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
                     update.effective_chat.id, ChatAction.UPLOAD_DOCUMENT)
             except Exception:
                 pass
-            with open(out_path, "rb") as f:
-                await update.message.reply_document(
-                    document=f, filename=out_name,
-                    caption=(
-                        f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
-                        f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
-                        f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
-                        f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
-                        f"{RULE}\n"
-                        "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢"
-                    ),
-                    parse_mode=ParseMode.HTML,
-                )
+            _cap = _premiumize(
+                f"{_title('𝗗𝗘𝗖𝗢𝗗𝗘  𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟', '✦')}\n\n"
+                f"◈  𝗙𝗶𝗹𝗲    ╌  <code>{_esc(out_name)}</code>\n"
+                f"⬢  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  <b>{_esc(method)}</b>\n"
+                f"⟡  𝗧𝗶𝗺𝗲    ╌  <b>{elapsed:.1f}s</b>\n"
+                f"{RULE}\n"
+                "✓  𝙳𝚎𝚌𝚘𝚍𝚎𝚍 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚛𝚎𝚊𝚍𝚢")
+            async def _doc(premium):
+                with open(out_path, "rb") as f:
+                    return await update.message.reply_document(
+                        document=f, filename=out_name,
+                        caption=_cap if premium else _depremiumize(_cap),
+                        parse_mode=ParseMode.HTML)
+            await _premium_call(_doc, _cap, None)
 
     except Exception as e:
         logger.error(f"Decode error: {e}")
@@ -3151,7 +3344,7 @@ async def _dev_info(update, context):
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
     kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("➤  𝗖𝗼𝗻𝘁𝗮𝗰𝘁 𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿",
+        _ib("𝗖𝗼𝗻𝘁𝗮𝗰𝘁 𝗗𝗲𝘃𝗲𝗹𝗼𝗽𝗲𝗿", "developer",
                              url=f"https://t.me/{OWNER_USERNAME}",
                              style="primary")
     ]])
@@ -3217,15 +3410,16 @@ def _panel_kb():
     # paired actions below, symbol + colour on every button.
     # Callbacks/functions are exactly as before.
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("➤  𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁  𝗖𝗲𝗻𝘁𝗲𝗿", callback_data="admin_broadcast", style="primary")],
-        [InlineKeyboardButton("⟁  𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀",  callback_data="admin_channels", style="primary"),
-         InlineKeyboardButton("♛  𝗔𝗱𝗺𝗶𝗻𝘀",    callback_data="admin_admins", style="primary")],
-        [InlineKeyboardButton("✕  𝗕𝗮𝗻  𝗨𝘀𝗲𝗿",   callback_data="admin_ban", style="danger"),
-         InlineKeyboardButton("✓  𝗨𝗻𝗯𝗮𝗻  𝗨𝘀𝗲𝗿", callback_data="admin_unban", style="success")],
-        [InlineKeyboardButton("⧉  𝗗𝗕  𝗘𝘅𝗽𝗼𝗿𝘁", callback_data="admin_export", style="success"),
-         InlineKeyboardButton("○  𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗙𝗙" if bot_active() else "●  𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗡",
-                              callback_data="admin_toggle_bot",
-                              style="danger" if bot_active() else "success")],
+        [_ib("𝗕𝗿𝗼𝗮𝗱𝗰𝗮𝘀𝘁  𝗖𝗲𝗻𝘁𝗲𝗿", "broadcast", callback_data="admin_broadcast", style="primary")],
+        [_ib("𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀", "decode",  callback_data="admin_channels", style="primary"),
+         _ib("𝗔𝗱𝗺𝗶𝗻𝘀", "premium",    callback_data="admin_admins", style="primary")],
+        [_ib("𝗕𝗮𝗻  𝗨𝘀𝗲𝗿", "cross",   callback_data="admin_ban", style="danger"),
+         _ib("𝗨𝗻𝗯𝗮𝗻  𝗨𝘀𝗲𝗿", "unban", callback_data="admin_unban", style="success")],
+        [_ib("𝗗𝗕  𝗘𝘅𝗽𝗼𝗿𝘁", "database", callback_data="admin_export", style="success"),
+         _ib("𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗙𝗙" if bot_active() else "𝗧𝘂𝗿𝗻  𝗕𝗼𝘁  𝗢𝗡",
+             "pending" if bot_active() else "loading",
+             callback_data="admin_toggle_bot",
+             style="danger" if bot_active() else "success")],
     ])
 
 async def _show_admin_panel(update, context):
@@ -3394,45 +3588,50 @@ def _bc_markup(buttons):
     if not buttons:
         return None
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"➤  {b['label']}", url=b["url"],
-                              style=b.get("style", "primary"))]
+        [_ib(b['label'], "send", url=b["url"],
+             style=b.get("style", "primary"))]
         for b in buttons])
 
 async def _bc_send(bot, chat_id, draft):
-    """Send one broadcast draft (text/photo/video/voice) to a chat."""
+    """Send one broadcast draft (text/photo/video/voice) to a chat.
+    User content/entities unchanged; premium button icons fall back
+    to plain buttons if Telegram rejects them."""
     markup = _bc_markup(draft.get("buttons"))
     kind = draft.get("type", "text")
-    if kind == "photo":
-        return await bot.send_photo(
-            chat_id, draft["file_id"], caption=draft.get("caption") or None,
-            caption_entities=_bc_entity_objs(draft.get("entities")),
-            reply_markup=markup)
-    if kind == "video":
-        return await bot.send_video(
-            chat_id, draft["file_id"], caption=draft.get("caption") or None,
-            caption_entities=_bc_entity_objs(draft.get("entities")),
-            reply_markup=markup)
-    if kind == "voice":
-        return await bot.send_voice(
-            chat_id, draft["file_id"], caption=draft.get("caption") or None,
-            caption_entities=_bc_entity_objs(draft.get("entities")),
-            reply_markup=markup)
-    return await bot.send_message(
-        chat_id, draft.get("text", ""),
-        entities=_bc_entity_objs(draft.get("entities")),
-        reply_markup=markup)
+    async def go(premium):
+        mk = markup if premium else _strip_markup_icons(markup)
+        if kind == "photo":
+            return await bot.send_photo(
+                chat_id, draft["file_id"], caption=draft.get("caption") or None,
+                caption_entities=_bc_entity_objs(draft.get("entities")),
+                reply_markup=mk)
+        if kind == "video":
+            return await bot.send_video(
+                chat_id, draft["file_id"], caption=draft.get("caption") or None,
+                caption_entities=_bc_entity_objs(draft.get("entities")),
+                reply_markup=mk)
+        if kind == "voice":
+            return await bot.send_voice(
+                chat_id, draft["file_id"], caption=draft.get("caption") or None,
+                caption_entities=_bc_entity_objs(draft.get("entities")),
+                reply_markup=mk)
+        return await bot.send_message(
+            chat_id, draft.get("text", ""),
+            entities=_bc_entity_objs(draft.get("entities")),
+            reply_markup=mk)
+    return await _premium_call(go, None, markup)
 
 def _bc_ask_buttons_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✚  𝗔𝗱𝗱  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", callback_data="admin_bc_addbtn", style="primary"),
-         InlineKeyboardButton("➤  𝗡𝗼  𝗕𝘂𝘁𝘁𝗼𝗻",   callback_data="admin_bc_nobtn", style="success")],
-        [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+        [_ib("𝗔𝗱𝗱  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", "add", callback_data="admin_bc_addbtn", style="primary"),
+         _ib("𝗡𝗼  𝗕𝘂𝘁𝘁𝗼𝗻", "send",   callback_data="admin_bc_nobtn", style="success")],
+        [_ib("𝗖𝗮𝗻𝗰𝗲𝗹", "cross", callback_data="admin_bc_cancel", style="danger")],
     ])
 
 async def _bc_preview(update, context):
     draft = context.user_data.get("broadcast_draft")
     if not draft:
-        await context.bot.send_message(
+        await _send_html(context.bot,
             update.effective_user.id, "○  𝙽𝚘 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚍𝚛𝚊𝚏𝚝. 𝚂𝚝𝚊𝚛𝚝 𝚊𝚐𝚊𝚒𝚗 𝚏𝚛𝚘𝚖 𝙰𝚍𝚖𝚒𝚗 𝙿𝚊𝚗𝚎𝚕.")
         return
     uid = update.effective_user.id
@@ -3447,7 +3646,7 @@ async def _bc_preview(update, context):
         context.user_data.pop("broadcast_draft", None)
         return
     nbtn = len(draft.get("buttons") or [])
-    await context.bot.send_message(
+    await _send_html(context.bot,
         uid,
         f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗣𝗥𝗘𝗩𝗜𝗘𝗪', '◈')}\n\n"
         f"⬢  𝗧𝘆𝗽𝗲     ╌  <b>{_mono(draft.get('type','text').title())}</b>\n"
@@ -3456,20 +3655,20 @@ async def _bc_preview(update, context):
         "➤  𝚄𝚙𝚎𝚛 𝚙𝚛𝚎𝚟𝚒𝚎𝚠-𝚝𝚊𝚒 𝚞𝚜𝚎𝚛-𝚛𝚊 𝚙𝚊𝚋𝚎. 𝙲𝚘𝚗𝚏𝚒𝚛𝚖 𝚔𝚘𝚛𝚕𝚎 𝚜𝚑𝚘𝚋𝚊𝚒𝚔𝚎 𝚓𝚊𝚋𝚎.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("✓  𝗖𝗼𝗻𝗳𝗶𝗿𝗺  𝗦𝗲𝗻𝗱", callback_data="admin_bc_confirm", style="success")],
-            [InlineKeyboardButton("✚  𝗖𝗵𝗮𝗻𝗴𝗲  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", callback_data="admin_bc_addbtn", style="primary"),
-             InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+            [_ib("𝗖𝗼𝗻𝗳𝗶𝗿𝗺  𝗦𝗲𝗻𝗱", "success", callback_data="admin_bc_confirm", style="success")],
+            [_ib("𝗖𝗵𝗮𝗻𝗴𝗲  𝗕𝘂𝘁𝘁𝗼𝗻𝘀", "add", callback_data="admin_bc_addbtn", style="primary"),
+             _ib("𝗖𝗮𝗻𝗰𝗲𝗹", "cross", callback_data="admin_bc_cancel", style="danger")],
         ]))
 
 async def _bc_run(update, context):
     draft = context.user_data.pop("broadcast_draft", None)
     context.user_data.pop("admin_action", None)
     if not draft:
-        await context.bot.send_message(
+        await _send_html(context.bot,
             update.effective_user.id, "○  𝙽𝚘 𝚋𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝 𝚍𝚛𝚊𝚏𝚝 𝚝𝚘 𝚜𝚎𝚗𝚍.")
         return
     total = len(db["users"]); ok = fail = 0; last_edit = 0.0
-    prog = await context.bot.send_message(
+    prog = await _send_html(context.bot,
         update.effective_user.id,
         f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧', '➤')}\n\n●  𝚂𝚎𝚗𝚍𝚒𝚗𝚐  ╌  𝟎/{_digits(total)}",
         parse_mode=ParseMode.HTML)
@@ -3539,8 +3738,8 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _admin_cb(update, context, data):
     q = update.callback_query
     async def edit(txt, kb=None):
-        try: await q.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
-        except Exception: pass
+        await safe_edit(q.message, txt, wait_on_429=False,
+                        parse_mode=ParseMode.HTML, reply_markup=kb)
 
     if data == "admin_back": await edit(_panel_text(), _panel_kb())
 
@@ -3553,7 +3752,7 @@ async def _admin_cb(update, context, data):
         try:
             with open(DB_FILE,"rb") as f:
                 await context.bot.send_document(q.from_user.id, f, filename="database.pkl",
-                                                caption="✦  𝙳𝚊𝚝𝚊𝚋𝚊𝚜𝚎 𝚎𝚡𝚙𝚘𝚛𝚝𝚎𝚍.")
+                                                caption=_premiumize("✦  𝙳𝚊𝚝𝚊𝚋𝚊𝚜𝚎 𝚎𝚡𝚙𝚘𝚛𝚝𝚎𝚍."), parse_mode=ParseMode.HTML)
             await q.answer("✓  Sent.", show_alert=True)
         except Exception as e: await q.answer(str(e)[:180], show_alert=True)
 
@@ -3564,10 +3763,10 @@ async def _admin_cb(update, context, data):
             txt += f"◈  {_digits(f'{i:02d}')}  <b>{_esc(str(ch.get('name','?')))}</b>  ╌  {_mono(lbl)}\n"
         if not db["channels"]: txt += "○  𝙽𝚘 𝚌𝚑𝚊𝚗𝚗𝚎𝚕𝚜 𝚊𝚍𝚍𝚎𝚍 𝚢𝚎𝚝."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰",  callback_data="admin_add_public_channel", style="primary"),
-             InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", callback_data="admin_add_private_channel", style="primary")],
-            [InlineKeyboardButton("✕  𝗥𝗲𝗺𝗼𝘃𝗲",      callback_data="admin_remove_channel", style="danger")],
-            [InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸",         callback_data="admin_back", style="primary")],
+            [_ib("𝗔𝗱𝗱 𝗣𝘂𝗯𝗹𝗶𝗰", "add",  callback_data="admin_add_public_channel", style="primary"),
+             _ib("𝗔𝗱𝗱 𝗣𝗿𝗶𝘃𝗮𝘁𝗲", "add", callback_data="admin_add_private_channel", style="primary")],
+            [_ib("𝗥𝗲𝗺𝗼𝘃𝗲", "cross",      callback_data="admin_remove_channel", style="danger")],
+            [_ib("𝗕𝗮𝗰𝗸", "back",         callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_public_channel":
@@ -3592,10 +3791,10 @@ async def _admin_cb(update, context, data):
 
     elif data == "admin_remove_channel":
         if not db["channels"]: await q.answer("○  No channels.", show_alert=True); return
-        rows = [[InlineKeyboardButton(
-            f"✕  {ch.get('name','?')}  ╌  {'Public' if ch.get('type','public')=='public' else 'Private'}",
-            callback_data=f"admin_del_ch_{i}", style="danger")] for i,ch in enumerate(db["channels"])]
-        rows.append([InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_channels", style="primary")])
+        rows = [[_ib(
+            f"{ch.get('name','?')}  ╌  {'Public' if ch.get('type','public')=='public' else 'Private'}",
+            "remove", callback_data=f"admin_del_ch_{i}", style="danger")] for i,ch in enumerate(db["channels"])]
+        rows.append([_ib("𝗕𝗮𝗰𝗸", "back", callback_data="admin_channels", style="primary")])
         await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗖𝗛𝗔𝗡𝗡𝗘𝗟', '✕')}\n\n➤  𝚂𝚎𝚕𝚎𝚌𝚝 𝚊 𝚌𝚑𝚊𝚗𝚗𝚎𝚕 𝚝𝚘 𝚛𝚎𝚖𝚘𝚟𝚎:",
                    InlineKeyboardMarkup(rows))
 
@@ -3613,9 +3812,9 @@ async def _admin_cb(update, context, data):
             txt += f"♛  {_digits(f'{i:02d}')}  {_esc(str(ud.get('name','Unknown')))}  ╌  <code>{aid}</code>\n"
         if not db["admins"]: txt += "○  𝙽𝚘 𝚊𝚍𝚖𝚒𝚗𝚜 𝚊𝚍𝚍𝚎𝚍."
         await edit(txt, InlineKeyboardMarkup([
-            [InlineKeyboardButton("✚  𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻",    callback_data="admin_add_admin", style="primary"),
-             InlineKeyboardButton("✕  𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", callback_data="admin_remove_admin", style="danger")],
-            [InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸",          callback_data="admin_back", style="primary")],
+            [_ib("𝗔𝗱𝗱 𝗔𝗱𝗺𝗶𝗻", "add",    callback_data="admin_add_admin", style="primary"),
+             _ib("𝗥𝗲𝗺𝗼𝘃𝗲 𝗔𝗱𝗺𝗶𝗻", "remove", callback_data="admin_remove_admin", style="danger")],
+            [_ib("𝗕𝗮𝗰𝗸", "back",          callback_data="admin_back", style="primary")],
         ]))
 
     elif data == "admin_add_admin":
@@ -3624,10 +3823,10 @@ async def _admin_cb(update, context, data):
 
     elif data == "admin_remove_admin":
         if not db["admins"]: await q.answer("○  No admins.", show_alert=True); return
-        rows = [[InlineKeyboardButton(
-            f"✕  {db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
-            callback_data=f"admin_del_adm_{aid}", style="danger")] for aid in db["admins"]]
-        rows.append([InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_admins", style="primary")])
+        rows = [[_ib(
+            f"{db['users'].get(aid,{}).get('name','Unknown')}  ({aid})",
+            "remove", callback_data=f"admin_del_adm_{aid}", style="danger")] for aid in db["admins"]]
+        rows.append([_ib("𝗕𝗮𝗰𝗸", "back", callback_data="admin_admins", style="primary")])
         await edit(f"{_title('𝗥𝗘𝗠𝗢𝗩𝗘  𝗔𝗗𝗠𝗜𝗡', '✕')}\n\n➤  𝚂𝚎𝚕𝚎𝚌𝚝 𝚊𝚗 𝚊𝚍𝚖𝚒𝚗 𝚝𝚘 𝚛𝚎𝚖𝚘𝚟𝚎:",
                    InlineKeyboardMarkup(rows))
 
@@ -3657,15 +3856,15 @@ async def _admin_cb(update, context, data):
             f"{RULE}\n"
             "✦  𝚃𝚊𝚛𝚙𝚘𝚛 𝚋𝚞𝚝𝚝𝚘𝚗 𝚊𝚍𝚍 𝚔𝚘𝚛𝚊, 𝚙𝚛𝚎𝚟𝚒𝚎𝚠 𝚍𝚎𝚔𝚑𝚎 𝚌𝚘𝚗𝚏𝚒𝚛𝚖 𝚍𝚒𝚕𝚎𝚒 𝚜𝚑𝚘𝚋𝚊𝚒𝚔𝚎 𝚓𝚊𝚋𝚎.",
             InlineKeyboardMarkup([
-                [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger"),
-                 InlineKeyboardButton("◀  𝗕𝗮𝗰𝗸", callback_data="admin_back", style="primary")],
+                [_ib("𝗖𝗮𝗻𝗰𝗲𝗹", "cross", callback_data="admin_bc_cancel", style="danger"),
+                 _ib("𝗕𝗮𝗰𝗸", "back", callback_data="admin_back", style="primary")],
             ]))
 
     elif data == "admin_bc_addbtn":
         if not context.user_data.get("broadcast_draft"):
             await q.answer("○  No broadcast draft.", show_alert=True); return
         context.user_data["admin_action"] = "broadcast_buttons"
-        await context.bot.send_message(
+        await _send_html(context.bot,
             q.from_user.id,
             f"{_title('𝗔𝗗𝗗  𝗕𝗨𝗧𝗧𝗢𝗡𝗦', '✚')}\n\n"
             "➤  𝙴𝚔 𝚕𝚒𝚗𝚎-𝚎 𝚎𝚔𝚝𝚊 𝚔𝚘𝚛𝚎 𝚕𝚎𝚔𝚑𝚘:\n\n"
@@ -3676,7 +3875,7 @@ async def _admin_cb(update, context, data):
             f"⬢  𝗠𝗮𝘅 𝗯𝘂𝘁𝘁𝗼𝗻𝘀: <b>{_digits(_BC_MAX_BUTTONS)}</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("✕  𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="admin_bc_cancel", style="danger")],
+                [_ib("𝗖𝗮𝗻𝗰𝗲𝗹", "cross", callback_data="admin_bc_cancel", style="danger")],
             ]))
 
     elif data == "admin_bc_nobtn":
@@ -3691,7 +3890,7 @@ async def _admin_cb(update, context, data):
     elif data == "admin_bc_cancel":
         context.user_data.pop("broadcast_draft", None)
         context.user_data.pop("admin_action", None)
-        await context.bot.send_message(
+        await _send_html(context.bot,
             q.from_user.id,
             f"{_title('𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧  𝗖𝗔𝗡𝗖𝗘𝗟𝗟𝗘𝗗', '✕')}\n\n○  𝙺𝚒𝚌𝚑𝚑𝚞 𝚙𝚊𝚝𝚑𝚊𝚗𝚘 𝚑𝚘𝚢𝚗𝚒.",
             parse_mode=ParseMode.HTML, reply_markup=_panel_kb())
