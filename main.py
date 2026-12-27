@@ -234,7 +234,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -350,7 +350,8 @@ def welcome_text(first_name):
         "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
         "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n"
         "◈  <b>ENG SAYED</b> · <b>CyberBotHub</b>\n"
-        "♛  <b>Dhiraj_Decoder Engine</b>  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n\n"
+        "♛  <b>Dhiraj_Decoder Engine</b>  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        "✦  <b>STERLIGHT Engine</b>  ╌  auto-detect\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -1683,6 +1684,47 @@ async def decode_dhiraj_decoder(in_path: str, out_path: str) -> str:
         raise ValueError("Dhiraj_Decoder Engine output still obfuscated")
     return _require_html(decoded, "Dhiraj_Decoder Engine")
 
+def detect_sterlight(html: str) -> bool:
+    """STERLIGHT Engine (engine 22): STERLIGHT credit header +
+    obf-signature meta (*_HTMLOBF_PROTECTED) + loader shape.
+
+    Dhiraj-family variant, but distinct from Dhiraj_Decoder Engine:
+    no @HTMLObfuscateBot header, anti-copy script + huge loader with
+    long hex payload chunks, PT/PB/S1/S2 constants and LCG keystream,
+    ending in document.open/write. Header/signature alone are not
+    enough (they can be quoted in a readable page).
+    """
+    head = html[:6000]
+    if "STERLIGHT OFFICIAL" not in head:
+        return False
+    if not re.search(r"<meta[^>]*name=['\"]obf-signature['\"][^>]*"
+                     r"content=['\"][^'\"]*_HTMLOBF_PROTECTED['\"]",
+                     head, re.I):
+        return False
+    if re.search(r"<title[^>]*>\s*\S", html, re.I):
+        return False
+    scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, re.I)
+    loaders = [b for b in scripts if len(b) >= 10000]
+    if not loaders:
+        return False
+    body = max(loaders, key=len)
+    if "document.open" not in body or "document.write" not in body:
+        return False
+    if not re.search(r"[\"'][0-9a-fA-F]{10000,}[\"']", body):
+        return False
+    for name in ("PT", "PB", "S1", "S2"):
+        if not re.search(r"\b" + name + r"\s*=\s*\d+\s*(?:\^\s*\d+)?\s*;", body):
+            return False
+    return "48271" in body and "16807" in body
+
+async def decode_sterlight(in_path: str, out_path: str) -> str:
+    report = out_path + ".sterlight-report.json"
+    decoded = await _run_node_decoder(
+        "STERLIGHT_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("STERLIGHT Engine output still obfuscated")
+    return _require_html(decoded, "STERLIGHT Engine")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -1778,7 +1820,8 @@ async def _decode_start(update, context):
         "◈  HABIB V2  ·  BM engine  ·  TDX  ·  BJ_Devs\n"
         "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑\n"
         "◈  ENG SAYED  ·  CyberBotHub HVM6\n"
-        "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠"
+        "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        "✦  STERLIGHT Engine"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -1862,6 +1905,10 @@ _ENGINE_UI = {
                   ["♛ Premium layer 1 opening", "◆ Premium layer 2 opening",
                    "⬢ JS layer full-clean", "✓ Full clean ready"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Dhiraj_Decoder Engine · 𝗣𝗥𝗘𝗠𝗜𝗨𝗠"),
+    "sterlight": ("✦  𝗦𝗧𝗘𝗥𝗟𝗜𝗚𝗛𝗧  𝗘𝗡𝗚𝗜𝗡𝗘", "✦",
+                  ["Detect STERLIGHT signature", "Open hex payload layers",
+                   "Reverse keystream + scatter", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  STERLIGHT Engine"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -2404,7 +2451,8 @@ async def _do_link_decode(update, context, url):
 #     falsely claim "no encryption" for those.
 # ══════════════════════════════════════════════════════
 def _any_engine_detects(raw):
-    detectors = [detect_dhiraj_decoder, detect_eng_sayed, detect_cyberbothub,
+    detectors = [detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
+                 detect_cyberbothub,
                  detect_phpkobo,
                  detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
                  detect_base_777, detect_rdx]
@@ -2587,7 +2635,10 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             # Specific markers first; failure falls through to the
             # existing chain below (decoded stays None).
             _sandbox_engine = None
-            if detect_dhiraj_decoder(raw):
+            if detect_sterlight(raw):
+                _sandbox_engine = ("sterlight", decode_sterlight,
+                                   "STERLIGHT Engine")
+            elif detect_dhiraj_decoder(raw):
                 _sandbox_engine = ("dhiraj_decoder", decode_dhiraj_decoder,
                                    "Dhiraj_Decoder Engine")
             elif detect_eng_sayed(raw):
@@ -2869,7 +2920,8 @@ async def _dev_info(update, context):
         "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "♛  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n\n"
+        "♛  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        "✦  STERLIGHT Engine  ╌  engine\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -2909,7 +2961,8 @@ async def _bot_status(update, context):
         f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n"
         f"◈  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
         f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
-        f"♛  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n\n"
+        f"♛  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
+        f"✦  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"

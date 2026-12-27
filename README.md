@@ -4,14 +4,18 @@
 ভেতরে আছে: bot-এর আসল code (`main.py`), RDX decoder (`RDX_DECODER_v7_1.js`),
 ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTHUB_DECODER.js`),
 premium Dhiraj_Decoder Engine decoder (`DHIRAJ_DECODER.js`),
+STERLIGHT Engine decoder (`STERLIGHT_DECODER.js`),
 আর সহজ install/control script।
 
-## 21টা decoder engine
+## 22টা decoder engine
 
-মোট 21টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
-premium **Dhiraj_Decoder Engine** (engine 21) — layer by layer decode
-করে HTML/CSS/body-র সাথে ভেতরের JavaScript layer-ও full clean করে,
-decode-এর সময় premium GIF animation আর layer-by-layer step দেখায়।
+মোট 22টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
+**STERLIGHT Engine** (engine 22) — STERLIGHT protection-এর hex payload
+layer খুলে full clean HTML বের করে, সেকেন্ডের মধ্যে decode হয়।
+তার আগে যোগ হয়েছিল premium **Dhiraj_Decoder Engine** (engine 21) —
+layer by layer decode করে HTML/CSS/body-র সাথে ভেতরের JavaScript
+layer-ও full clean করে, decode-এর সময় premium GIF animation আর
+layer-by-layer step দেখায়।
 তার আগে যোগ হয়েছিল ENG SAYED আর CyberBotHub HVM6 engine।
 TMS CYBER engine এখন পুরনো
 TMS version আর নতুন TMS9X (TALHA 9X) version — দুইটাই decode করে।
@@ -58,7 +62,7 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
 
 - Python 3.10 বা তার উপরে
-- Node.js (RDX, ENG SAYED, CyberBotHub আর Dhiraj_Decoder Engine sandbox decoder-এর জন্য)
+- Node.js (RDX, ENG SAYED, CyberBotHub, Dhiraj_Decoder Engine আর STERLIGHT Engine sandbox decoder-এর জন্য)
 - Chromium (screenshot-এর জন্য, Playwright দিয়ে নিজে download হবে)
 - Bot Token (BotFather থেকে) আর তোমার Telegram numeric Owner ID
 
