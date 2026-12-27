@@ -88,7 +88,8 @@ async def _reply_text(message, text, **kwargs):
 def _menu_button(text, style):
     return KeyboardButton(text=text, style=style)
 
-# ── Animated GIF banners (welcome, force-join, failed, success, already) ─
+# ── Animated GIF banners (welcome, force-join, failed, success, already,
+#    premium Dhiraj_Decoder Engine decode) ─
 # GIFs ship as base64 text (assets/*.gif.b64) so they survive git/GitHub
 # text-only pushes; they are decoded to assets/*.gif on first use and the
 # Telegram file_id is cached in the db so later sends are instant.
@@ -100,6 +101,7 @@ _BANNERS = {
     "failed": "banner-failed.gif",
     "success": "banner-success.gif",
     "already": "banner-already-decoded.gif",
+    "dhiraj": "banner-dhiraj-decoder.gif",
 }
 
 def _ensure_banner_assets():
@@ -232,7 +234,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -347,7 +349,8 @@ def welcome_text(first_name):
         "◈  <b>HABIB V2</b> · <b>BM engine</b> · <b>TDX</b>\n"
         "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
         "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n"
-        "◈  <b>ENG SAYED</b> · <b>CyberBotHub</b>\n\n"
+        "◈  <b>ENG SAYED</b> · <b>CyberBotHub</b>\n"
+        "♛  <b>Dhiraj_Decoder Engine</b>  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -1638,6 +1641,48 @@ async def decode_cyberbothub(in_path: str, out_path: str) -> str:
         raise ValueError("CyberBotHub IJS1 hooks remain")
     return _require_html(decoded, "CyberBotHub HVM6")
 
+_DHIRAJ_SIG_RE = re.compile(r"[A-Za-z_$][\w$]*_HTMLOBF_PROTECTED")
+
+def detect_dhiraj_decoder(html: str) -> bool:
+    """Dhiraj_Decoder Engine (premium, engine 21): @HTMLObfuscateBot
+    header + *_HTMLOBF_PROTECTED signature + protected skeleton.
+
+    Header/signature alone are not enough (they can be quoted in a
+    decoded/readable page): the file must also be the single-script,
+    no-title loader skeleton, with either long hex payload strings
+    plus indirect eval, or the env-check function shape.
+    """
+    head = html[:4000]
+    if "@HTMLObfuscateBot" not in head or not _DHIRAJ_SIG_RE.search(head):
+        return False
+    if re.search(r"<title[^>]*>\s*\S", html, re.I):
+        return False
+    scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, re.I)
+    if len(scripts) != 1 or len(scripts[0]) < 10000:
+        return False
+    body = scripts[0]
+    compact = re.sub(r"\s+", "", body)
+    long_hex = re.search(r"[\"'][0-9a-fA-F]{500,}[\"']", body) is not None
+    if long_hex and "(0,eval)(" in compact:
+        return True
+    # Env-fingerprint check shape used by this protector family.
+    env_shape = (
+        "typeof window" in body and "typeof global" in body
+        and "navigator" in body and "document" in body
+        and "(0,eval)(" in compact
+    )
+    return bool(env_shape)
+
+async def decode_dhiraj_decoder(in_path: str, out_path: str) -> str:
+    report = out_path + ".dhiraj-report.json"
+    decoded = await _run_node_decoder(
+        "DHIRAJ_DECODER.js", in_path, out_path, 60, (report,))
+    # Never deliver a still-obfuscated fallback as a premium decode:
+    # failure here falls through to the existing engine chain.
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("Dhiraj_Decoder Engine output still obfuscated")
+    return _require_html(decoded, "Dhiraj_Decoder Engine")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -1732,7 +1777,8 @@ async def _decode_start(update, context):
         "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server\n"
         "◈  HABIB V2  ·  BM engine  ·  TDX  ·  BJ_Devs\n"
         "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑\n"
-        "◈  ENG SAYED  ·  CyberBotHub HVM6"
+        "◈  ENG SAYED  ·  CyberBotHub HVM6\n"
+        "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -1812,6 +1858,10 @@ _ENGINE_UI = {
                   ["Detect HVM6 payloads", "Run VM sandbox",
                    "Decrypt IJS1 scripts", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  CyberBotHub HVM6"),
+    "dhiraj_decoder": ("♛  𝗗𝗛𝗜𝗥𝗔𝗝_𝗗𝗘𝗖𝗢𝗗𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "♛",
+                  ["♛ Premium layer 1 opening", "◆ Premium layer 2 opening",
+                   "⬢ JS layer full-clean", "✓ Full clean ready"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  Dhiraj_Decoder Engine · 𝗣𝗥𝗘𝗠𝗜𝗨𝗠"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -2354,7 +2404,8 @@ async def _do_link_decode(update, context, url):
 #     falsely claim "no encryption" for those.
 # ══════════════════════════════════════════════════════
 def _any_engine_detects(raw):
-    detectors = [detect_eng_sayed, detect_cyberbothub, detect_phpkobo,
+    detectors = [detect_dhiraj_decoder, detect_eng_sayed, detect_cyberbothub,
+                 detect_phpkobo,
                  detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
                  detect_base_777, detect_rdx]
     detectors += [detect for detect, *_ in _EXTRA_ENGINES]
@@ -2536,7 +2587,10 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             # Specific markers first; failure falls through to the
             # existing chain below (decoded stays None).
             _sandbox_engine = None
-            if detect_eng_sayed(raw):
+            if detect_dhiraj_decoder(raw):
+                _sandbox_engine = ("dhiraj_decoder", decode_dhiraj_decoder,
+                                   "Dhiraj_Decoder Engine")
+            elif detect_eng_sayed(raw):
                 _sandbox_engine = ("eng_sayed", decode_eng_sayed,
                                    "ENG SAYED Engine")
             elif detect_cyberbothub(raw):
@@ -2545,6 +2599,23 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             if _sandbox_engine:
                 _sb_key, _sb_decode, _sb_method = _sandbox_engine
                 _sb_task = asyncio.create_task(_sb_decode(in_path, out_path))
+                _premium_msg = None
+                if _sb_key == "dhiraj_decoder":
+                    # Premium animation runs alongside the real decode
+                    # (task already started), so it adds no decode delay.
+                    try:
+                        _premium_msg = await _send_banner(
+                            context.bot, update.effective_chat.id, "dhiraj",
+                            f"{_title('♛  𝗣𝗥𝗘𝗠𝗜𝗨𝗠  𝗗𝗘𝗖𝗢𝗗𝗘𝗥', '♛')}\n\n"
+                            "♛  <b>Dhiraj_Decoder Engine</b>\n\n"
+                            "◆  Layer 1 opening\n"
+                            "◆  Layer 2 opening\n"
+                            "⬢  JS layer full-clean\n"
+                            "✓  Full clean ready\n\n"
+                            f"{RULE}\n"
+                            "✦  𝗣𝗥𝗘𝗠𝗜𝗨𝗠  ╌  layer by layer decode")
+                    except Exception as premium_e:
+                        logger.warning(f"Premium banner failed: {premium_e}")
                 await _play_engine(msg, _sb_key, [0, 1, 2])
                 if not _sb_task.done():
                     try:
@@ -2563,6 +2634,10 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
                     logger.warning(
                         f"{_sb_method} failed ({sb_e}), trying next engine")
                     decoded = None
+                finally:
+                    if _premium_msg is not None:
+                        try: await _premium_msg.delete()
+                        except Exception: pass
 
             # ── ENGINE 1: phpkobo ──────────────────────────────────
             if decoded is not None:
@@ -2793,7 +2868,8 @@ async def _dev_info(update, context):
         "◈  s-eto        ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         "◈  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n\n"
+        "◈  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        "♛  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -2832,7 +2908,8 @@ async def _bot_status(update, context):
         f"◈  𝟏𝟕  s-eto      ╌  <b>{_digits(db['stats'].get('s_eto',0))}</b>\n"
         f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n"
         f"◈  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
-        f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n\n"
+        f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
+        f"♛  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"

@@ -3,12 +3,17 @@
 এই package-টা নতুন VPS-এর জন্য full ready করা। Railway/Render-এর ফাইল বাদ দেওয়া হয়েছে।
 ভেতরে আছে: bot-এর আসল code (`main.py`), RDX decoder (`RDX_DECODER_v7_1.js`),
 ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTHUB_DECODER.js`),
+premium Dhiraj_Decoder Engine decoder (`DHIRAJ_DECODER.js`),
 আর সহজ install/control script।
 
-## 20টা decoder engine
+## 21টা decoder engine
 
-মোট 20টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
-ENG SAYED আর CyberBotHub HVM6 engine। TMS CYBER engine এখন পুরনো
+মোট 21টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
+premium **Dhiraj_Decoder Engine** (engine 21) — layer by layer decode
+করে HTML/CSS/body-র সাথে ভেতরের JavaScript layer-ও full clean করে,
+decode-এর সময় premium GIF animation আর layer-by-layer step দেখায়।
+তার আগে যোগ হয়েছিল ENG SAYED আর CyberBotHub HVM6 engine।
+TMS CYBER engine এখন পুরনো
 TMS version আর নতুন TMS9X (TALHA 9X) version — দুইটাই decode করে।
 
 ## Link থেকে সরাসরি decode
@@ -44,7 +49,7 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 
 - রঙিন emoji ছাড়া Unicode symbol (⟡ ◆ ◈ ⬢ ⟁ ➤) আর stylish font (bold sans title, script greeting, monospace body) দিয়ে সাজানো design, সব screen-এ একই style
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
-- Welcome, Force Join, Decode Failed, Decode Successful (screenshot preview না এলে) আর No Encryption / Already Decoded screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
+- Welcome, Force Join, Decode Failed, Decode Successful (screenshot preview না এলে), No Encryption / Already Decoded আর premium Dhiraj_Decoder Engine decode screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
 - GIF banner গুলো repo-তে `assets/*.gif.b64` text file হিসেবে থাকে, bot চালু হলে নিজে `assets/*.gif` বানিয়ে নেয়। প্রথমবার পাঠানোর পর Telegram file ID database-এ save থাকে, তাই পরে banner সাথে সাথে আসে।
 - পুরনো `.env`-এ emoji/button setting থাকলেও সমস্যা নেই, ওগুলো এখন ignore হয়। ZIP package-এ আগের database (`database.pkl`) আছে,
@@ -53,7 +58,7 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
 
 - Python 3.10 বা তার উপরে
-- Node.js (RDX, ENG SAYED আর CyberBotHub sandbox decoder-এর জন্য)
+- Node.js (RDX, ENG SAYED, CyberBotHub আর Dhiraj_Decoder Engine sandbox decoder-এর জন্য)
 - Chromium (screenshot-এর জন্য, Playwright দিয়ে নিজে download হবে)
 - Bot Token (BotFather থেকে) আর তোমার Telegram numeric Owner ID
 
