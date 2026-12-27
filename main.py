@@ -27,9 +27,12 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # Premium emoji UI (2026-12-28): owner has Telegram Premium, so the bot
 # uses Premium custom emoji (Bot API 9.4) instead of Unicode symbols.
-# IDs newly selected from public catalogs (crubly/bftg-skill,
-# abbosahmad/telegram-premium-emojis on GitHub) - old emoji_icons.json
-# IDs are NOT used. Every send falls back to plain emoji/symbol text
+# Vivid ANIMATED colorful set v2 (2026-12-28, user: previous set too
+# pale/symbol-like): gradient/3D animated packs via telegram-bot-ui
+# emoji library (Various Animations, SM gradient, Korysnosti Color
+# Icons, Telegram Premium gradient tiles, Topics). Distinct colorful
+# emoji per decoding engine. Old emoji_icons.json IDs and the v1 set
+# are NOT used. Every send falls back to plain emoji/symbol text
 # if Telegram rejects custom emoji (e.g. Premium expires), so the bot
 # never breaks. Set PREMIUM_EMOJI=off in .env to disable.
 # Font system: titles/labels in mathematical bold sans, greetings in script,
@@ -41,49 +44,96 @@ RULE = "━" * 22
 # ── Premium custom emoji map: semantic name -> (custom_emoji_id, fallback)
 _PREMIUM_EMOJI_ON = os.environ.get("PREMIUM_EMOJI", "on").strip().lower() not in ("off", "0", "false", "no")
 _PE = {
-    "brand":     ("5472164874886846699", "✨"),
-    "welcome":   ("6041731551845159060", "🎉"),
-    "decode":    ("5940433880585605708", "⚡"),
-    "engine":    ("5870982283724328568", "⚙️"),
-    "success":   ("5427009714745517609", "✅"),
-    "failed":    ("5465665476971471368", "❌"),
-    "warning":   ("5258474669769497337", "⚠️"),
-    "info":      ("5258503720928288433", "ℹ️"),
-    "pending":   ("5258419835922030550", "⏳"),
-    "loading":   ("5260687119092817530", "🔄"),
-    "premium":   ("5467406098367521267", "👑"),
-    "diamond":   ("5807465992363710697", "💎"),
-    "star":      ("5874948844935974490", "⭐"),
-    "broadcast": ("6039422865189638057", "📣"),
-    "channel":   ("6039450962865688331", "📣"),
-    "admin":     ("5870772616305839506", "👥"),
-    "developer": ("5870994129244131212", "👤"),
-    "stats":     ("5877485980901971030", "📊"),
-    "back":      ("5877536313623711363", "⬅️"),
-    "add":       ("5839380464116175529", "✏️"),
-    "remove":    ("5258130763148172425", "🗑"),
-    "ban":       ("5893192487324880883", "🚫"),
-    "unban":     ("5891207662678317861", "✅"),
-    "database":  ("5884479287171485878", "📦"),
-    "lock":      ("6037249452824072506", "🔒"),
-    "unlock":    ("6037496202990194718", "🔓"),
-    "file":      ("5870528606328852614", "📁"),
-    "link":      ("5769289093221454192", "🔗"),
-    "search":    ("5260341314095947411", "🔍"),
-    "photo":     ("6035128606563241721", "🖼"),
-    "download":  ("5258336354642697821", "⬇️"),
-    "send":      ("5260652420052032852", "⬆️"),
-    "bot":       ("5258093637450866522", "🤖"),
-    "target":    ("5350460637182993292", "🎯"),
-    "fire":      ("6008118472066732010", "🔥"),
-    "rocket":    ("5875506366050734240", "🚀"),
-    "home":      ("5807868868886009920", "🏠"),
-    "joined":    ("5774022692642492953", "✅"),
-    "eye":       ("6037397706505195857", "👁"),
-    "attach":    ("5260730055880876557", "📎"),
-    "check":     ("5920052658743283381", "✅"),
-    "cross":     ("5258226313285607065", "❌"),
-    "lightning": ("5843553939672274145", "⚡"),
+    "brand": ("4999015678238262018", "✨"),
+    "welcome": ("4996755833950831347", "🎉"),
+    "decode": ("4997289591011544358", "⚡"),
+    "engine": ("5411634513509885099", "⚙️"),
+    "success": ("5442811002506716493", "✅"),
+    "failed": ("5440381017384822513", "❌"),
+    "warning": ("5321250397099147311", "⚠️"),
+    "info": ("5415705360822446110", "ℹ️"),
+    "pending": ("5017179932451668652", "⏳"),
+    "loading": ("5017470156276761427", "🔄"),
+    "premium": ("5156877291397055163", "👑"),
+    "diamond": ("5019808886228517474", "💎"),
+    "star": ("5064709487953183440", "⭐"),
+    "broadcast": ("5309984423003823246", "📣"),
+    "channel": ("5312104457515837830", "✈️"),
+    "admin": ("5386435923204382258", "👥"),
+    "developer": ("4999005636604723783", "🐱"),
+    "stats": ("5350305691942788490", "📈"),
+    "back": ("5321532361702127913", "⬅️"),
+    "add": ("4970142833605345805", "➕"),
+    "remove": ("5019500511871632068", "🗑"),
+    "ban": ("5017122105011995219", "⛔"),
+    "unban": ("5321556207360557803", "✅"),
+    "database": ("5332691919392746259", "📦"),
+    "lock": ("5983458930221650762", "🔒"),
+    "unlock": ("5415820191068070577", "🔓"),
+    "file": ("5789864365981175420", "📄"),
+    "link": ("5411131310846518149", "🔗"),
+    "search": ("5017088445353296841", "🔍"),
+    "photo": ("6035206109248098882", "🖼"),
+    "download": ("5897942815643537848", "⬇️"),
+    "send": ("5062291541624619917", "✈️"),
+    "bot": ("5983582264502523326", "🤖"),
+    "target": ("5064672027248427816", "🎆"),
+    "fire": ("5220166546491459639", "🔥"),
+    "rocket": ("5217880283860194582", "🚀"),
+    "home": ("5312486108309757006", "🏠"),
+    "joined": ("5318784527525487839", "✅"),
+    "eye": ("5895744668561314720", "👁"),
+    "attach": ("5323332820582546434", "📎"),
+    "check": ("5321565415770441987", "✔️"),
+    "cross": ("5323451799766582382", "❌"),
+    "lightning": ("5784989466431067159", "⚡"),
+    # Per-engine vivid animated premium emoji (distinct per engine)
+    "engine_phpkobo": ("5017532575036474281", "🪄"),
+    "engine_tms_cyber": ("5017108172138087141", "🛡"),
+    "engine_custom": ("5332347484490441464", "⚙️"),
+    "engine_samrat_mc": ("5357107601584693888", "👑"),
+    "engine_base_777": ("4999002445444023072", "💎"),
+    "engine_gz_json": ("5445275347366989283", "📚"),
+    "engine_bj_devs": ("5400266710034949324", "🐱"),
+    "engine_tdx": ("5789440723292000849", "⭐"),
+    "engine_habib_v2": ("5920108570627544286", "⭐"),
+    "engine_shadow_vm": ("5228968570863496802", "🤖"),
+    "engine_byte_xor": ("5321097148371058002", "⚡"),
+    "engine_xor_b64": ("5332350688536045611", "🔐"),
+    "engine_bd_akash": ("5321373065660088847", "🚀"),
+    "engine_html_codegen": ("5307786220087028767", "🌐"),
+    "engine_s_eto": ("5895542564580234154", "🏷"),
+    "engine_eval_atob": ("5445044093442870316", "♻️"),
+    "engine_eng_sayed": ("5152618775488496211", "✅"),
+    "engine_cyberbothub": ("5816567393136154162", "🤖"),
+    "engine_dhiraj_decoder": ("4976558436708778794", "⭐"),
+    "engine_sterlight": ("5172484558305625218", "⭐"),
+    "engine_rdx": ("5323712912303341268", "🔥"),
+    "engine_server": ("5318759960312555047", "🌐"),
+}
+_ENGINE_PE = {
+    "phpkobo": "engine_phpkobo",
+    "tms_cyber": "engine_tms_cyber",
+    "custom": "engine_custom",
+    "samrat_mc": "engine_samrat_mc",
+    "base_777": "engine_base_777",
+    "gz_json": "engine_gz_json",
+    "bj_devs": "engine_bj_devs",
+    "tdx": "engine_tdx",
+    "habib_v2": "engine_habib_v2",
+    "shadow_vm": "engine_shadow_vm",
+    "byte_xor": "engine_byte_xor",
+    "xor_b64": "engine_xor_b64",
+    "bd_akash": "engine_bd_akash",
+    "html_codegen": "engine_html_codegen",
+    "s_eto": "engine_s_eto",
+    "eval_atob": "engine_eval_atob",
+    "eng_sayed": "engine_eng_sayed",
+    "cyberbothub": "engine_cyberbothub",
+    "dhiraj_decoder": "engine_dhiraj_decoder",
+    "sterlight": "engine_sterlight",
+    "rdx": "engine_rdx",
+    "server": "engine_server",
 }
 # Legacy Unicode symbol -> premium semantic (texts keep their symbols in
 # source; _premiumize swaps them at send time, fallback keeps the glyph).
@@ -195,22 +245,23 @@ def _button_style(setting, fallback="primary"):
     return value if value in _BUTTON_STYLES else fallback
 
 def _title(text, symbol="⟡"):
-    icon = _pe(_SYMBOL_PE.get(symbol, "brand"))
+    icon = _pe(symbol if symbol in _PE else _SYMBOL_PE.get(symbol, "brand"))
     return (f"╔{'═' * 22}╗\n"
             f"   {icon}  <b>{text}</b>  {icon}\n"
             f"╚{'═' * 22}╝")
 
 def _section(text, symbol="⬢"):
-    return f"{_pe(_SYMBOL_PE.get(symbol, 'engine'))}  <b>{text}</b>"
+    return f"{_pe(symbol if symbol in _PE else _SYMBOL_PE.get(symbol, 'engine'))}  <b>{text}</b>"
 
 def _bar(pct):
     pct = max(0, min(100, int(pct)))
     filled = round(pct / 10)
     return "▰" * filled + "▱" * (10 - filled)
 
-def _progress_text(engine, steps, cur, pct, symbol="⟁", footer=None):
-    lines = [_title(engine, symbol), "",
-             f"{_pe(_SYMBOL_PE.get(symbol, 'decode'))}  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
+def _progress_text(engine, steps, cur, pct, symbol="⟁", footer=None, emoji_name=None):
+    icon_name = emoji_name or (symbol if symbol in _PE else _SYMBOL_PE.get(symbol, "decode"))
+    lines = [_title(engine, icon_name), "",
+             f"{_pe(icon_name)}  {_bar(pct)}  <b>{_digits(int(pct))}%</b>", ""]
     for i, label in enumerate(steps):
         mark = _pe("success") if i < cur else (_pe("loading") if i == cur else _pe("pending"))
         suffix = "…" if i == cur else ""
@@ -529,19 +580,15 @@ def welcome_text(first_name):
         "𝚂𝚎𝚗𝚍 𝚊𝚗𝚢 𝚎𝚗𝚌𝚛𝚢𝚙𝚝𝚎𝚍 <b>.html</b> 𝚏𝚒𝚕𝚎,\n"
         "𝙸 𝚠𝚒𝚕𝚕 𝚍𝚎𝚌𝚘𝚍𝚎 𝚒𝚝 𝚒𝚗𝚜𝚝𝚊𝚗𝚝𝚕𝚢.\n\n"
         f"{_section('𝗘𝗡𝗚𝗜𝗡𝗘𝗦')}\n"
-        "◈  <b>phpkobo</b>      ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>HB ENC V1</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>SAMRAT MC</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>BASE 777</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>TMS CYBER</b>    ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>RDX v7.1</b>     ╌  𝚊𝚞𝚝𝚘-𝚍𝚎𝚝𝚎𝚌𝚝\n"
-        "◈  <b>Server</b>       ╌  𝚜𝚝𝚊𝚗𝚍𝚊𝚛𝚍\n"
-        "◈  <b>HABIB V2</b> · <b>BM engine</b> · <b>TDX</b>\n"
-        "◈  <b>BJ_Devs</b> · <b>Byte XOR</b> · <b>gz JSON</b>\n"
-        "◈  <b>BD AKASH</b> · <b>s-eto</b> · <b>+𝟑 more</b>\n"
-        "◈  <b>ENG SAYED</b> · <b>CyberBotHub</b>\n"
-        "♛  <b>Dhiraj_Decoder Engine</b>  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        "✦  <b>STERLIGHT Engine</b>  ╌  auto-detect\n\n"
+        f"{_pe('engine_phpkobo')} <b>phpkobo</b>  {_pe('engine_custom')} <b>HB ENC V1</b>  {_pe('engine_samrat_mc')} <b>SAMRAT MC</b>\n"
+        f"{_pe('engine_base_777')} <b>BASE 777</b>  {_pe('engine_tms_cyber')} <b>TMS CYBER</b>  {_pe('engine_rdx')} <b>RDX v7.1</b>\n"
+        f"{_pe('engine_server')} <b>Server</b>  {_pe('engine_habib_v2')} <b>HABIB V2</b>  {_pe('engine_shadow_vm')} <b>BM engine</b>\n"
+        f"{_pe('engine_tdx')} <b>TDX</b>  {_pe('engine_bj_devs')} <b>BJ_Devs</b>  {_pe('engine_byte_xor')} <b>Byte XOR</b>\n"
+        f"{_pe('engine_xor_b64')} <b>XOR+Base64</b>  {_pe('engine_gz_json')} <b>gz JSON</b>  {_pe('engine_bd_akash')} <b>BD AKASH</b>\n"
+        f"{_pe('engine_html_codegen')} <b>CodeGen</b>  {_pe('engine_s_eto')} <b>s-eto</b>  {_pe('engine_eval_atob')} <b>Eval/atob</b>\n"
+        f"{_pe('engine_eng_sayed')} <b>ENG SAYED</b>  {_pe('engine_cyberbothub')} <b>CyberBotHub</b>\n"
+        f"{_pe('engine_dhiraj_decoder')} <b>Dhiraj_Decoder Engine</b> ╌ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        f"{_pe('engine_sterlight')} <b>STERLIGHT Engine</b> ╌ auto-detect\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -2230,13 +2277,14 @@ async def _decode_start(update, context):
         "◈  𝗦𝘂𝗽𝗽𝗼𝗿𝘁𝗲𝗱  ╌  <b>.html</b>  ·  <b>.htm</b>  ·  <b>link</b>\n\n"
         f"{RULE}\n"
         f"{_section('𝗔𝗨𝗧𝗢-𝗗𝗘𝗧𝗘𝗖𝗧𝗦')}\n"
-        "◈  phpkobo  ·  HB ENC V1  ·  SAMRAT MC\n"
-        "◈  BASE 777  ·  TMS CYBER  ·  RDX v7.1  ·  Server\n"
-        "◈  HABIB V2  ·  BM engine  ·  TDX  ·  BJ_Devs\n"
-        "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑\n"
-        "◈  ENG SAYED  ·  CyberBotHub HVM6\n"
-        "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        "✦  STERLIGHT Engine"
+        f"{_pe('engine_phpkobo')} phpkobo  {_pe('engine_custom')} HB ENC V1  {_pe('engine_samrat_mc')} SAMRAT MC\n"
+        f"{_pe('engine_base_777')} BASE 777  {_pe('engine_tms_cyber')} TMS CYBER  {_pe('engine_rdx')} RDX v7.1\n"
+        f"{_pe('engine_server')} Server  {_pe('engine_habib_v2')} HABIB V2  {_pe('engine_shadow_vm')} BM engine\n"
+        f"{_pe('engine_tdx')} TDX  {_pe('engine_bj_devs')} BJ_Devs  {_pe('engine_byte_xor')} Byte XOR\n"
+        f"{_pe('engine_gz_json')} gz JSON  {_pe('engine_bd_akash')} BD AKASH  {_pe('engine_s_eto')} s-eto\n"
+        f"{_pe('engine_eng_sayed')} ENG SAYED  {_pe('engine_cyberbothub')} CyberBotHub HVM6\n"
+        f"{_pe('engine_dhiraj_decoder')} Dhiraj_Decoder Engine · 𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        f"{_pe('engine_sterlight')} STERLIGHT Engine"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -2339,7 +2387,9 @@ def _engine_msg(key, cur, pct=None):
     title, symbol, steps, footer = _ENGINE_UI[key]
     if pct is None:
         pct = _ENGINE_PCTS[min(cur, len(steps) - 1)]
-    return _progress_text(title, steps, cur, pct, symbol=symbol, footer=footer)
+    footer = footer.replace("◈", _pe(_ENGINE_PE[key]), 1)
+    return _progress_text(title, steps, cur, pct, symbol=symbol,
+                          footer=footer, emoji_name=_ENGINE_PE[key])
 
 async def _play_engine(msg, key, indices):
     """Play this engine's own animation frames (fast timing, full sequence)."""
@@ -3318,28 +3368,28 @@ async def _dev_info(update, context):
         "⬢  𝗪𝗼𝗿𝗸    ╌  𝙽𝚘𝚝 𝙰𝚗𝚢𝚝𝚑𝚒𝚗𝚐\n\n"
         f"{RULE}\n"
         f"{_section('𝗕𝗢𝗧  𝗜𝗡𝗙𝗢')}\n"
-        "◈  phpkobo      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  HB ENC V1    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  SAMRAT MC    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  BASE 777     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  TMS CYBER    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  RDX v7.1     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  HABIB V2     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  BM engine    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  TDX          ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  BJ_Devs      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Byte XOR     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  XOR + Base64 ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  gz JSON      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  BD AKASH     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  CodeGen      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  s-eto        ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "◈  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
-        "♛  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        "✦  STERLIGHT Engine  ╌  engine\n\n"
+        f"{_pe('engine_phpkobo')}  phpkobo      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_custom')}  HB ENC V1    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_samrat_mc')}  SAMRAT MC    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_base_777')}  BASE 777     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_tms_cyber')}  TMS CYBER    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_rdx')}  RDX v7.1     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_server')}  Server       ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_habib_v2')}  HABIB V2     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_shadow_vm')}  BM engine    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_tdx')}  TDX          ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_bj_devs')}  BJ_Devs      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_byte_xor')}  Byte XOR     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_xor_b64')}  XOR + Base64 ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_gz_json')}  gz JSON      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_bd_akash')}  BD AKASH     ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_html_codegen')}  CodeGen      ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_s_eto')}  s-eto        ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_eval_atob')}  Eval/atob    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_eng_sayed')}  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_cyberbothub')}  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
+        f"{_pe('engine_dhiraj_decoder')}  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
+        f"{_pe('engine_sterlight')}  STERLIGHT Engine  ╌  engine\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -3359,28 +3409,28 @@ async def _bot_status(update, context):
         f"✦  𝗗𝗲𝗰𝗼𝗱𝗲𝘀 𝗗𝗼𝗻𝗲   ╌  <b>{_digits(db['stats'].get('total_decodes',0))}</b>\n\n"
         f"{RULE}\n"
         f"{_section('𝗘𝗡𝗚𝗜𝗡𝗘  𝗕𝗥𝗘𝗔𝗞𝗗𝗢𝗪𝗡')}\n"
-        f"◈  𝟎𝟏  phpkobo    ╌  <b>{_digits(db['stats'].get('phpkobo',0))}</b>\n"
-        f"◈  𝟎𝟐  HB ENC V1  ╌  <b>{_digits(db['stats'].get('custom',0))}</b>\n"
-        f"◈  𝟎𝟑  SAMRAT MC  ╌  <b>{_digits(db['stats'].get('samrat_mc',0))}</b>\n"
-        f"◈  𝟎𝟒  BASE 777   ╌  <b>{_digits(db['stats'].get('base_777',0))}</b>\n"
-        f"◈  𝟎𝟓  TMS CYBER  ╌  <b>{_digits(db['stats'].get('tms_cyber',0))}</b>\n"
-        f"◈  𝟎𝟔  RDX v7.1   ╌  <b>{_digits(db['stats'].get('rdx',0))}</b>\n"
-        f"◈  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n"
-        f"◈  𝟎𝟖  HABIB V2   ╌  <b>{_digits(db['stats'].get('habib_v2',0))}</b>\n"
-        f"◈  𝟎𝟗  BM engine  ╌  <b>{_digits(db['stats'].get('shadow_vm',0))}</b>\n"
-        f"◈  𝟏𝟎  TDX        ╌  <b>{_digits(db['stats'].get('tdx',0))}</b>\n"
-        f"◈  𝟏𝟏  BJ_Devs    ╌  <b>{_digits(db['stats'].get('bj_devs',0))}</b>\n"
-        f"◈  𝟏𝟐  Byte XOR   ╌  <b>{_digits(db['stats'].get('byte_xor',0))}</b>\n"
-        f"◈  𝟏𝟑  XOR+Base64 ╌  <b>{_digits(db['stats'].get('xor_b64',0))}</b>\n"
-        f"◈  𝟏𝟒  gz JSON    ╌  <b>{_digits(db['stats'].get('gz_json',0))}</b>\n"
-        f"◈  𝟏𝟓  BD AKASH   ╌  <b>{_digits(db['stats'].get('bd_akash',0))}</b>\n"
-        f"◈  𝟏𝟔  CodeGen    ╌  <b>{_digits(db['stats'].get('html_codegen',0))}</b>\n"
-        f"◈  𝟏𝟕  s-eto      ╌  <b>{_digits(db['stats'].get('s_eto',0))}</b>\n"
-        f"◈  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n"
-        f"◈  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
-        f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
-        f"♛  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
-        f"✦  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n\n"
+        f"{_pe('engine_phpkobo')}  𝟎𝟏  phpkobo    ╌  <b>{_digits(db['stats'].get('phpkobo',0))}</b>\n"
+        f"{_pe('engine_custom')}  𝟎𝟐  HB ENC V1  ╌  <b>{_digits(db['stats'].get('custom',0))}</b>\n"
+        f"{_pe('engine_samrat_mc')}  𝟎𝟑  SAMRAT MC  ╌  <b>{_digits(db['stats'].get('samrat_mc',0))}</b>\n"
+        f"{_pe('engine_base_777')}  𝟎𝟒  BASE 777   ╌  <b>{_digits(db['stats'].get('base_777',0))}</b>\n"
+        f"{_pe('engine_tms_cyber')}  𝟎𝟓  TMS CYBER  ╌  <b>{_digits(db['stats'].get('tms_cyber',0))}</b>\n"
+        f"{_pe('engine_rdx')}  𝟎𝟔  RDX v7.1   ╌  <b>{_digits(db['stats'].get('rdx',0))}</b>\n"
+        f"{_pe('engine_server')}  𝟎𝟕  Server     ╌  <b>{_digits(db['stats'].get('server',0))}</b>\n"
+        f"{_pe('engine_habib_v2')}  𝟎𝟖  HABIB V2   ╌  <b>{_digits(db['stats'].get('habib_v2',0))}</b>\n"
+        f"{_pe('engine_shadow_vm')}  𝟎𝟗  BM engine  ╌  <b>{_digits(db['stats'].get('shadow_vm',0))}</b>\n"
+        f"{_pe('engine_tdx')}  𝟏𝟎  TDX        ╌  <b>{_digits(db['stats'].get('tdx',0))}</b>\n"
+        f"{_pe('engine_bj_devs')}  𝟏𝟏  BJ_Devs    ╌  <b>{_digits(db['stats'].get('bj_devs',0))}</b>\n"
+        f"{_pe('engine_byte_xor')}  𝟏𝟐  Byte XOR   ╌  <b>{_digits(db['stats'].get('byte_xor',0))}</b>\n"
+        f"{_pe('engine_xor_b64')}  𝟏𝟑  XOR+Base64 ╌  <b>{_digits(db['stats'].get('xor_b64',0))}</b>\n"
+        f"{_pe('engine_gz_json')}  𝟏𝟒  gz JSON    ╌  <b>{_digits(db['stats'].get('gz_json',0))}</b>\n"
+        f"{_pe('engine_bd_akash')}  𝟏𝟓  BD AKASH   ╌  <b>{_digits(db['stats'].get('bd_akash',0))}</b>\n"
+        f"{_pe('engine_html_codegen')}  𝟏𝟔  CodeGen    ╌  <b>{_digits(db['stats'].get('html_codegen',0))}</b>\n"
+        f"{_pe('engine_s_eto')}  𝟏𝟕  s-eto      ╌  <b>{_digits(db['stats'].get('s_eto',0))}</b>\n"
+        f"{_pe('engine_eval_atob')}  𝟏𝟖  Eval/atob  ╌  <b>{_digits(db['stats'].get('eval_atob',0))}</b>\n"
+        f"{_pe('engine_eng_sayed')}  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
+        f"{_pe('engine_cyberbothub')}  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
+        f"{_pe('engine_dhiraj_decoder')}  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
+        f"{_pe('engine_sterlight')}  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"
