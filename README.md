@@ -18,7 +18,8 @@ layer-ও full clean করে, decode-এর সময় premium GIF animation
 layer-by-layer step দেখায়।
 তার আগে যোগ হয়েছিল ENG SAYED আর CyberBotHub HVM6 engine।
 TMS CYBER engine এখন পুরনো
-TMS version আর নতুন TMS9X (TALHA 9X) version — দুইটাই decode করে।
+TMS version, TMS9X (TALHA 9X) version, আর upgraded TALHA 9X
+PREMIUM SECURITY EDITION — তিনটাই decode করে (engine সংখ্যা বাড়েনি)।
 
 ## Link থেকে সরাসরি decode
 

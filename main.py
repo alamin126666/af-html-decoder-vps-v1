@@ -833,8 +833,9 @@ def decode_base_777(html: str) -> str:
 
 
 # ══════════════════════════════════════════════════════
-#   TMS CYBER ENGINE  (old 7-layer + new TMS9X/TALHA 9X,
-#   one engine for both versions; static, no JS execution)
+#   TMS CYBER ENGINE  (old 7-layer + TMS9X/TALHA 9X +
+#   TALHA 9X PREMIUM SECURITY EDITION; one engine for
+#   all versions; static, no JS execution)
 # ══════════════════════════════════════════════════════
 def _detect_tms_cyber_old(html: str) -> bool:
     """Identify the old TMS CYBER seven-layer symbol-mapped wrapper."""
@@ -877,8 +878,10 @@ def _tms9x_suffix(html: str):
 
 
 def detect_tms_cyber(html: str) -> bool:
-    """One TMS CYBER engine: old version and new TMS9X version."""
-    return _detect_tms_cyber_old(html) or _tms9x_suffix(html) is not None
+    """One TMS CYBER engine: old, TMS9X and TALHA 9X Premium versions."""
+    return (_detect_tms_cyber_old(html)
+            or _tms9x_suffix(html) is not None
+            or _tms_premium_parts(html) is not None)
 
 
 def _decode_tms_cyber_old(html: str) -> str:
@@ -978,6 +981,12 @@ def _tms9x_clean_inner(decoded: str) -> str:
             return match.group(0)
         resolved = _tms9x_resolve_wrapper(body)
         if resolved is None:
+            # Premium edition appends a plain (unwrapped) anti-copy /
+            # console-clear script after </html>; drop only that shape.
+            if (len(body) < 3000 and "contextmenu" in body
+                    and "preventDefault" in body
+                    and "console.clear" in body and "copy" in body):
+                return ""
             return match.group(0)
         kind, content = resolved
         if kind == "remove":
@@ -1072,8 +1081,224 @@ def _decode_tms9x(html: str) -> str:
     return decoded.strip() + "\n"
 
 
+def _tms_premium_arrays(html: str):
+    """Yield JSON-parsed `var name = [...]` arrays from the loader."""
+    for match in re.finditer(
+            r'\b(?:var|let|const)\s+[A-Za-z_$][\w$]*\s*=\s*\[', html):
+        start = match.end() - 1
+        depth, in_str, esc = 0, False, False
+        for pos in range(start, min(len(html), start + 24_000_000)):
+            char = html[pos]
+            if in_str:
+                if esc:
+                    esc = False
+                elif char == "\\":
+                    esc = True
+                elif char == '"':
+                    in_str = False
+            elif char == '"':
+                in_str = True
+            elif char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        value = json.loads(html[start:pos + 1])
+                    except Exception:
+                        value = None
+                    if isinstance(value, list) and value:
+                        yield value
+                    break
+
+
+def _tms_premium_parts(html: str):
+    """Candidate parts of a TALHA 9X PREMIUM SECURITY EDITION file.
+
+    Upgraded variant: no symbol table; the page is raw-DEFLATE
+    compressed, sealed with ChaCha20-Poly1305 (credit banner as AAD),
+    split into shuffled Base64 chunks, with the 32-byte key and
+    12-byte nonce split into XOR/rotate/reverse shares. Variable
+    names are randomized, so parts are classified by shape and the
+    Poly1305 tag picks the right combination. Returns None unless
+    the credit-guard markers, the ChaCha constants and at least one
+    candidate of every part are present (quoted markers alone do
+    not route here).
+    """
+    if not ("TMS9X_CREDIT_GUARD" in html and "__mahde_loader" in html
+            and "0x61707865" in html and "0x3320646e" in html):
+        return None
+    keys, nonces, chunks, orders = [], [], [], []
+    for value in _tms_premium_arrays(html):
+        if (len(value) >= 2 and all(
+                isinstance(s, list) and len(s) == 4
+                and isinstance(s[0], str)
+                and all(isinstance(x, int) for x in s[1:])
+                and 0 <= s[1] <= 255 and 0 <= s[2] < 32
+                and s[3] in (0, 1) for s in value)):
+            try:
+                if all(len(base64.b64decode(s[0], validate=True)) == 32
+                       for s in value):
+                    keys.append(value)
+                    continue
+            except Exception:
+                pass
+        if all(isinstance(s, list) and len(s) == 2
+               and isinstance(s[0], str) and isinstance(s[1], int)
+               and 0 <= s[1] <= 255 for s in value):
+            try:
+                if sum(len(base64.b64decode(s[0], validate=True))
+                       for s in value) == 12:
+                    nonces.append(value)
+                    continue
+            except Exception:
+                pass
+        if all(isinstance(x, int) and not isinstance(x, bool)
+               for x in value):
+            if sorted(value) == list(range(len(value))):
+                orders.append(value)
+            continue
+        if (all(isinstance(x, str) for x in value)
+                and sum(len(x) for x in value) >= 64
+                and all(re.fullmatch(r'[A-Za-z0-9+/=]+', x)
+                        for x in value)):
+            chunks.append(value)
+    if not (keys and nonces and chunks and orders):
+        return None
+    return (keys[:8], nonces[:8], chunks[:8], orders[:8])
+
+
+def _chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes:
+    def rotl(v, c):
+        return ((v << c) | (v >> (32 - c))) & 0xFFFFFFFF
+
+    def qr(x, a, b, c, d):
+        x[a] = (x[a] + x[b]) & 0xFFFFFFFF
+        x[d] = rotl(x[d] ^ x[a], 16)
+        x[c] = (x[c] + x[d]) & 0xFFFFFFFF
+        x[b] = rotl(x[b] ^ x[c], 12)
+        x[a] = (x[a] + x[b]) & 0xFFFFFFFF
+        x[d] = rotl(x[d] ^ x[a], 8)
+        x[c] = (x[c] + x[d]) & 0xFFFFFFFF
+        x[b] = rotl(x[b] ^ x[c], 7)
+
+    state = ([0x61707865, 0x3320646E, 0x79622D32, 0x6B206574]
+             + [int.from_bytes(key[i:i + 4], "little")
+                for i in range(0, 32, 4)]
+             + [counter]
+             + [int.from_bytes(nonce[i:i + 4], "little")
+                for i in range(0, 12, 4)])
+    work = state[:]
+    for _ in range(10):
+        qr(work, 0, 4, 8, 12); qr(work, 1, 5, 9, 13)
+        qr(work, 2, 6, 10, 14); qr(work, 3, 7, 11, 15)
+        qr(work, 0, 5, 10, 15); qr(work, 1, 6, 11, 12)
+        qr(work, 2, 7, 8, 13); qr(work, 3, 4, 9, 14)
+    return b"".join(((work[i] + state[i]) & 0xFFFFFFFF).to_bytes(4, "little")
+                    for i in range(16))
+
+
+def _poly1305(msg: bytes, key: bytes) -> bytes:
+    r = (int.from_bytes(key[:16], "little")
+         & 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF)
+    s = int.from_bytes(key[16:], "little")
+    prime, acc = (1 << 130) - 5, 0
+    for off in range(0, len(msg), 16):
+        chunk = msg[off:off + 16]
+        acc = ((acc + int.from_bytes(chunk, "little")
+                + (1 << (8 * len(chunk)))) * r) % prime
+    return ((acc + s) & ((1 << 128) - 1)).to_bytes(16, "little")
+
+
+def _decode_tms_premium(html: str) -> str:
+    """Decode TALHA 9X PREMIUM SECURITY EDITION statically."""
+    parts = _tms_premium_parts(html)
+    if parts is None:
+        raise ValueError("TMS Premium wrapper not found")
+    key_cands, nonce_cands, chunk_cands, order_cands = parts
+
+    banner = ""
+    for comment in re.finditer(r'<!--([\s\S]*?)-->', html):
+        if "TMS9X_CREDIT_GUARD_V1" in comment.group(1):
+            banner = comment.group(1)
+            break
+    aad_cands = []
+    if banner:
+        aad_cands.append(
+            re.sub(r'\s+', ' ', banner).strip().encode("utf-8"))
+    aad_cands.append(b"TMS9X-CREDIT-GUARD-V1")
+
+    def pad16(data):
+        return b"" if len(data) % 16 == 0 else b"\0" * (16 - len(data) % 16)
+
+    for shares in key_cands:
+        key = bytearray(32)
+        for text, xorv, rot, rev in shares:
+            raw = bytearray(b ^ xorv
+                            for b in base64.b64decode(text, validate=True))
+            if rev:
+                raw.reverse()
+            for i in range(32):
+                key[(i + rot) & 31] ^= raw[i]
+        for nonce_shares in nonce_cands:
+            nonce = b"".join(
+                bytes(b ^ xorv
+                      for b in base64.b64decode(text, validate=True))
+                for text, xorv in nonce_shares)
+            for chunk_list in chunk_cands:
+                for order in order_cands:
+                    if len(order) != len(chunk_list):
+                        continue
+                    try:
+                        sealed = base64.b64decode(
+                            "".join(chunk_list[i] for i in order),
+                            validate=True)
+                    except Exception:
+                        continue
+                    if not 17 <= len(sealed) <= 18_000_000:
+                        continue
+                    ct, tag = sealed[:-16], sealed[-16:]
+                    poly_key = _chacha20_block(bytes(key), 0, nonce)[:32]
+                    for aad in aad_cands:
+                        mac = (aad + pad16(aad) + ct + pad16(ct)
+                               + len(aad).to_bytes(8, "little")
+                               + len(ct).to_bytes(8, "little"))
+                        if _poly1305(mac, poly_key) != tag:
+                            continue
+                        plain = bytearray(len(ct))
+                        for off in range(0, len(ct), 64):
+                            stream = _chacha20_block(
+                                bytes(key), 1 + off // 64, nonce)
+                            for i, value in enumerate(ct[off:off + 64]):
+                                plain[off + i] = value ^ stream[i]
+                        if not plain:
+                            raise ValueError("TMS Premium payload empty")
+                        if plain[0] == 1:
+                            body = zlib.decompressobj(-15).decompress(
+                                bytes(plain[1:]), 32_000_000)
+                        else:
+                            body = bytes(plain[1:])
+                        try:
+                            decoded = body.decode("utf-8", errors="strict")
+                        except UnicodeDecodeError as exc:
+                            raise ValueError(
+                                f"TMS Premium output is not UTF-8: {exc}"
+                            ) from exc
+                        decoded = _tms9x_clean_inner(decoded)
+                        if len(decoded) < 100 or not re.search(
+                                r'<(?:!doctype\s+html|html\b|body\b)',
+                                decoded, re.I):
+                            raise ValueError(
+                                "TMS Premium result did not contain "
+                                "valid HTML")
+                        return decoded.strip() + "\n"
+    raise ValueError("TMS Premium authentication failed")
+
+
 def decode_tms_cyber(html: str) -> str:
-    """TMS CYBER engine: new TMS9X files and old TMS files both decode."""
+    """TMS CYBER engine: old, TMS9X and TALHA 9X Premium all decode."""
+    if _tms_premium_parts(html) is not None:
+        return _decode_tms_premium(html)
     if _tms9x_suffix(html) is not None:
         return _decode_tms9x(html)
     return _decode_tms_cyber_old(html)
@@ -1085,7 +1310,7 @@ _TMS_STEPS = ["Read TMS symbol map", "Reverse Base64 layers",
 def _tms_cyber_msg(step):
     pct = [30, 55, 80, 100][min(step, 3)]
     return _progress_text("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", _TMS_STEPS, step, pct,
-                          symbol="⛨", footer="◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X)")
+                          symbol="⛨", footer="◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X + Premium)")
 
 # ══════════════════════════════════════════════════════
 #   EXTRA ENGINES  (ported from SHAFIN PREMIUM DECODER;
@@ -1836,7 +2061,7 @@ _ENGINE_UI = {
     "tms_cyber": ("𝗧𝗠𝗦  𝗖𝗬𝗕𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⛨",
                   ["Read TMS symbol map", "Reverse Base64 layers",
                    "XOR shift decrypt", "Save decoded file"],
-                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X)"),
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  TMS Cipher (Old + 9X + Premium)"),
     "custom":    ("𝗛𝗕  𝗘𝗡𝗖  𝗩𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
                   ["Read HB cipher wrapper", "XOR decrypt payload",
                    "Clean nested scripts", "Save decoded file"],
