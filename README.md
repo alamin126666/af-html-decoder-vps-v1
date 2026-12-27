@@ -52,7 +52,7 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 
 ## নতুন clean design
 
-- Premium custom emoji design v2 vivid animated colorful (2026-12-28, 65 emoji, distinct per engine): bot owner-এর Telegram Premium থাকায় message/caption আর button-এ Premium emoji (Bot API 9.4), stylish font সহ। Premium শেষ হলে বা Telegram reject করলে নিজে থেকেই plain emoji fallback-এ চলে যায়, bot ভাঙে না। বন্ধ করতে `.env`-এ `PREMIUM_EMOJI=off`
+- Premium custom emoji design v3 (2026-12-28): সব জায়গায় আগের Android-app-এর মতো premium icon, শুধু welcome engine list আর Developer bot-info engine list-এ প্রতিটা engine-এর নামের সাথে মিলিয়ে আলাদা colorful animated Premium emoji। Bot owner-এর Telegram Premium থাকায় message/caption আর button-এ Premium emoji (Bot API 9.4), stylish font সহ। Premium শেষ হলে বা Telegram reject করলে নিজে থেকেই plain emoji fallback-এ চলে যায়, bot ভাঙে না। বন্ধ করতে `.env`-এ `PREMIUM_EMOJI=off`
 - রঙিন button: নীল (primary), সবুজ (success), লাল (danger)
 - Welcome, Force Join, Decode Failed, Decode Successful (screenshot preview না এলে), No Encryption / Already Decoded আর premium Dhiraj_Decoder Engine decode screen-এ সবসময় animation চলা আলাদা আলাদা GIF banner
 - Decode animation আগের মতোই আছে, তবে timing অনেক fast (প্রতি frame প্রায় 0.35 second)
