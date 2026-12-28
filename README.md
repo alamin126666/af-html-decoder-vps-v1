@@ -15,7 +15,9 @@ ZHH Engine decoder (`ZHH_DECODER.js`),
 
 ## 28টা decoder engine
 
-মোট 28টা engine auto-detect করে decode করে। সবশেষে একবারে যোগ হয়েছে
+মোট 28টা engine auto-detect করে decode করে। ENG SAYED engine এখন পুরনো
+version আর নতুন ENG EXPART SOURCE SHIELD V3 — দুটোই decode করে।
+সবশেষে একবারে যোগ হয়েছে
 **OBFUSECURE Engine** (25, 3 mode), **CodeGen+ Engine** (26, 3 mode),
 **SEO CHECKER Engine** (27, 6 mode) আর **ZHH Engine** (28; password mode-এ
 password ছাড়া decode হবে না, bot সেটা জানিয়ে দেবে)।

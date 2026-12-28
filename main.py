@@ -2091,8 +2091,15 @@ async def _run_node_decoder(script_name, in_path, out_path, timeout,
         return f.read()
 
 def _is_eng_disclaimer(html: str) -> bool:
-    """ENG SAYED tamper page must never be delivered as a decode."""
-    if "SOURCE CODE TAMPERED" in html or "Eng_Sayed_Dev" in html:
+    """ENG SAYED tamper page must never be delivered as a decode.
+
+    V3 (ENG EXPART SOURCE SHIELD) real decoded pages carry an
+    @Eng_Sayed_Dev developer comment, so that handle alone is NOT a
+    disclaimer signal; require tamper text / Decode Alert title.
+    """
+    if "SOURCE CODE TAMPERED" in html:
+        return True
+    if "ACCESS DENIED" in html and "Eng_Sayed_Dev" in html:
         return True
     m = re.search(r"<title[^>]*>([\s\S]*?)</title>", html, re.I)
     title = unicodedata.normalize("NFKC", m.group(1)) if m else ""
