@@ -2176,11 +2176,21 @@ def detect_dhiraj_decoder(html: str) -> bool:
 async def decode_dhiraj_decoder(in_path: str, out_path: str) -> str:
     report = out_path + ".dhiraj-report.json"
     decoded = await _run_node_decoder(
-        "DHIRAJ_DECODER.js", in_path, out_path, 60, (report,))
+        "DHIRAJ_DECODER.js", in_path, out_path, 120, (report,))
     # Never deliver a still-obfuscated fallback as a premium decode:
     # failure here falls through to the existing engine chain.
     if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
         raise ValueError("Dhiraj_Decoder Engine output still obfuscated")
+    # Full-clean humanized pass, same as ENG SAYED: wrapper objects,
+    # flattened switch, valueN names -> meaningful normal JS.
+    # Fallback: decoder output as-is.
+    try:
+        cleaned = await _run_node_decoder(
+            "ENG_CLEAN.js", out_path, out_path, 90)
+        if cleaned and len(cleaned) > 1000:
+            decoded = cleaned
+    except Exception:
+        pass
     return _require_html(decoded, "Dhiraj_Decoder Engine")
 
 def detect_sterlight(html: str) -> bool:

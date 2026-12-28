@@ -478,9 +478,23 @@ function inlineWrappers(toks) {
   for (let pass = 0; pass < 8; pass++) {
     const match = matchMap(toks);
     const scopes = [new Map()];
+    // Pre-scan wrapper declarations: lifted/obfuscated code often
+    // declares the wrapper object AFTER the functions that use it
+    // (var hoisting), so sequential scope lookup misses those uses.
+    const predeclared = new Map();
+    for (let i = 0; i + 3 < toks.length; i++) {
+      if (['const', 'let', 'var'].includes(toks[i].v) && toks[i + 1].t === 'name' &&
+          toks[i + 2].v === '=' && toks[i + 3].v === '{') {
+        const w = parseWrapperObject(toks, i + 3, match);
+        if (w) {
+          if (predeclared.has(toks[i + 1].v)) predeclared.set(toks[i + 1].v, null);
+          else predeclared.set(toks[i + 1].v, w);
+        }
+      }
+    }
     const lookup = (name) => {
       for (let s = scopes.length - 1; s >= 0; s--) if (scopes[s].has(name)) return scopes[s].get(name);
-      return null;
+      return predeclared.get(name) || null;
     };
     const replacements = new Map(); const decls = []; let unresolved = 0; const skipRanges = [];
     const unresolvedById = new Map(); let wrapperSeq = 0;
@@ -635,6 +649,27 @@ function inlineWrappers(toks) {
   return toks;
 }
 function deflatten(toks) {
+  // Array-literal order form: var A = ["7","3",...]; while(true)
+  // switch(A[i++]) — rewrite to split form when A is only used there.
+  for (let i = 0; i + 4 < toks.length; i++) {
+    if (!['const','let','var'].includes(toks[i].v) || toks[i+1].t !== 'name' ||
+        toks[i+2].v !== '=' || toks[i+3].v !== '[') continue;
+    const close = matchMap(toks).get(i + 3);
+    if (close === undefined) continue;
+    const items = toks.slice(i + 4, close).filter(t => t.v !== ',');
+    if (items.length < 3 || !items.every(t => t.t === 'str' && /^\d+$/.test(strValue(t) || ''))) continue;
+    const name = toks[i+1].v;
+    const uses = toks.filter((t, x) => t.t === 'name' && t.v === name && x !== i + 1 &&
+      !(toks[x-1] && toks[x-1].v === '.')).length;
+    if (uses > 3) continue;
+    const order = items.map(t => strValue(t)).join('|');
+    toks = [...toks.slice(0, i + 3),
+      { t: 'str', v: JSON.stringify(order) }, { t: 'op', v: '.' },
+      { t: 'name', v: 'split' }, { t: 'op', v: '(' },
+      { t: 'str', v: '"|"' }, { t: 'op', v: ')' },
+      ...toks.slice(close + 1)];
+    break;
+  }
   for (let attempt = 0; attempt < 20; attempt++) {
     const match = matchMap(toks);
     let done = false;
@@ -677,10 +712,11 @@ function deflatten(toks) {
         const cases = new Map();
         let c = swOpen + 1, valid = true;
         while (c < swClose) {
-          if (toks[c].v !== 'case' || !toks[c + 1] || toks[c + 1].t !== 'str' ||
-              !toks[c + 2] || toks[c + 2].v !== ':') { valid = false; break; }
-          const label = strValue(toks[c + 1]);
-          let e = c + 3, depth = 0;
+          const isDefault = toks[c].v === 'default' && toks[c + 1] && toks[c + 1].v === ':';
+          if (!isDefault && (toks[c].v !== 'case' || !toks[c + 1] || toks[c + 1].t !== 'str' ||
+              !toks[c + 2] || toks[c + 2].v !== ':')) { valid = false; break; }
+          const label = isDefault ? null : strValue(toks[c + 1]);
+          let e = c + (isDefault ? 2 : 3), depth = 0;
           while (e < swClose) {
             const v = toks[e].v;
             if (['(', '[', '{'].includes(v)) depth++;
@@ -688,10 +724,10 @@ function deflatten(toks) {
             else if (depth === 0 && (v === 'case' || v === 'default')) break;
             e++;
           }
-          let body = toks.slice(c + 3, e);
+          let body = toks.slice(c + (isDefault ? 2 : 3), e);
           if (body.length >= 2 && ['continue', 'break'].includes(body[body.length - 2].v) &&
               body[body.length - 1].v === ';') body = body.slice(0, -2);
-          cases.set(label, body);
+          if (!isDefault) cases.set(label, body);
           c = e;
         }
         if (!valid) continue;
@@ -1331,6 +1367,7 @@ function isUglyName(name) {
   if (['id','ok'].includes(name)) return false;
   if (name.length <= 2) return true;
   if (/^_0x/.test(name)) return true;
+  if (/^(value|helper|temp|item|data|result)\d+$/.test(name)) return true;
   if (/^[A-Za-z][A-Za-z0-9]$/.test(name)) return true;
   if (/^[A-Z]{2,3}$/.test(name)) return true;
   if (!/[aeiouAEIOU]/.test(name) && name.length <= 4) return true;
@@ -2200,7 +2237,7 @@ function renameBindings(toks) {
     if (!/^[A-Za-z_$][\w$]*$/.test(base) || RESERVED.has(base) || GLOBALS.has(base)) continue;
     if (base === b.name) continue;
     let name = base, suffix = 1;
-    const suffixWords = ['2','3','4','5','6','7'];
+    const suffixWords = ['value','helper','temp'].includes(base) ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : ['2','3','4','5','6','7'];
     while (true) {
       const clashAssigned = assigned.some(a => a.name === name &&
         a.start <= b.scope.end && b.scope.start <= a.end);

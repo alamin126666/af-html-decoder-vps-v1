@@ -1052,10 +1052,9 @@ class Gen {
     if (t === 'call') return this.expr(e.f, 18, indent) + '(' + e.args.map(a => this.expr(a, 2, indent)).join(', ') + ')';
     if (t === 'method') {
       const o = this.expr(e.o, 18, indent), prop = e.prop;
-      const opt = e.optional ? '?.' : '';
       let callee;
-      if (prop.t === 'lit' && typeof prop.v === 'string' && IDENT.test(prop.v)) callee = o + opt + '.' + prop.v;
-      else callee = o + opt + '[' + this.expr(prop, 2, indent) + ']';
+      if (prop.t === 'lit' && typeof prop.v === 'string' && IDENT.test(prop.v)) callee = o + (e.optional ? '?.' : '.') + prop.v;
+      else callee = o + (e.optional ? '?.' : '') + '[' + this.expr(prop, 2, indent) + ']';
       return callee + '(' + e.args.map(a => this.expr(a, 2, indent)).join(', ') + ')';
     }
     if (t === 'new') return 'new ' + this.expr(e.f, 18, indent) + '(' + e.args.map(a => this.expr(a, 2, indent)).join(', ') + ')';
@@ -1327,6 +1326,18 @@ const ORACLE_NEEDED = new Map(); // JSON key -> [name,...args]
 const PURE_MEMO = new Map();
 const ORACLE_ALLOWED = new Set(); // global function names eligible for oracle queries
 function oracleKey(name, args) { return JSON.stringify([name, ...args]); }
+function astDepth(x) {
+  let max = 0; const stack = [[x, 0]];
+  while (stack.length) {
+    const [cur, d] = stack.pop();
+    if (cur && typeof cur === 'object') {
+      if (d > max) max = d;
+      if (max > 1000) return max;
+      for (const v of Object.values(cur)) stack.push([v, d + 1]);
+    }
+  }
+  return max;
+}
 function astSize(x, cap) {
   let n = 0;
   const stack = [x];
@@ -1641,12 +1652,25 @@ class Folder {
     return [{ t: 'call', f: fa, args }, UNKNOWN];
   }
   inlineClosureCall(closure, argAsts, env, depth = 0) {
+    // Depth must be tracked on the Folder: foldCall/method re-enter
+    // inlineClosureCall without passing depth, so a parameter-only
+    // guard never trips and wrapper-heavy code explodes recursively
+    // (2026-12-28 Dhiraj update: 33M foldExpr calls, stack overflow).
+    if ((this._inlineDepth || 0) >= 4) return null;
+    this._inlineDepth = (this._inlineDepth || 0) + 1;
+    try { return this._inlineClosureCallInner(closure, argAsts, env, depth); }
+    finally { this._inlineDepth--; }
+  }
+  _inlineClosureCallInner(closure, argAsts, env, depth = 0) {
     if (depth > 4) return null;
     const node = closure.node;
     if (node.async) return null;
+    if (astSize(node.body, 2000) > 2000 || astDepth(node.body) > 150) return null;
     const fenv = new Env(closure.env, scopeSubstitutable(node.body, node.params));
     for (const p of node.params) fenv.setLocal(p, UNKNOWN);
-    const body = this.foldStmts(structuredClone(node.body), fenv);
+    let body;
+    try { body = this.foldStmts(structuredClone(node.body), fenv); }
+    catch (e) { if (e instanceof RangeError) return null; throw e; }
     if (!body.length || body[body.length - 1].t !== 'return' || body[body.length - 1].v === null) return null;
     for (const st of body.slice(0, -1)) {
       if (st.t === 'expr' && st.e.t === 'assignvar' && !hasSideEffectRef(st.e.v)) continue;
@@ -2525,7 +2549,23 @@ function cleanup(prog, hasSideEffect, countReads) {
 // ---------- driver: VM program -> readable JS ----------
 function decompileProgram(P, oracleQuery) {
   ORACLE.clear(); ORACLE_NONPRIM.clear();
+  // Region structuring can emit continue/break outside any loop when
+  // a jump target is misread as a loop head (2026-12-28 Dhiraj update
+  // guard clause). A stray continue/break is a jump to the function
+  // exit in these shapes, so emit return instead of illegal JS.
+  const sanitizeFlow = (node, loopDepth, breakDepth) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const x of node) sanitizeFlow(x, loopDepth, breakDepth); return; }
+    if (node.t === 'continue' && loopDepth === 0) { node.t = 'return'; node.v = null; return; }
+    if (node.t === 'break' && breakDepth === 0) { node.t = 'return'; node.v = null; return; }
+    if (node.t === 'func') { sanitizeFlow(node.body, 0, 0); return; }
+    const isLoop = ['while', 'for', 'forin', 'forof', 'dowhile'].includes(node.t);
+    const cl = loopDepth + (isLoop ? 1 : 0);
+    const cb = breakDepth + ((isLoop || node.t === 'switch') ? 1 : 0);
+    for (const v of Object.values(node)) sanitizeFlow(v, cl, cb);
+  };
   let prog = buildProgram(P, liftFunction);
+  sanitizeFlow(prog.body, 0, 0);
   const liftedCode = new Gen().program(prog);
   ORACLE_ALLOWED.clear();
   for (const s of prog.body) {
@@ -2538,6 +2578,7 @@ function decompileProgram(P, oracleQuery) {
     PURE_MEMO.clear();
     prog = buildProgram(P, liftFunction);
     const prog2 = cleanup(eliminateDead(deobfuscatePass(prog, hasSideEffect), hasSideEffect), hasSideEffect, countReads);
+    sanitizeFlow(prog2.body, 0, 0);
     code = new Gen().program(prog2);
     if (process.argv[5]) fs.writeFileSync(process.argv[5] + '/iter' + iteration + '.js', code);
     const fresh = [...ORACLE_NEEDED.entries()].filter(([k]) => !ORACLE.has(k));
