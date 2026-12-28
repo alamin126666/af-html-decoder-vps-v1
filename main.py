@@ -110,6 +110,7 @@ _PE = {
     "engine_cyberbothub": ("5348419419615834928", "🤖"),  # robot bot
     "engine_dhiraj_decoder": ("5026262757490558345", "👑"),  # pink-gem premium crown
     "engine_sterlight": ("5026422830921679790", "⭐"),  # cute kawaii star
+    "engine_gx_shield": ("5393377058506189500", "👑"),  # gold VIP crown (GX boss)
     "engine_rdx": ("5312241539987020022", "🔥"),  # fire flame
     "engine_server": ("5026126589847406837", "🌐"),  # crystal globe
 }
@@ -134,6 +135,7 @@ _ENGINE_PE = {
     "cyberbothub": "engine_cyberbothub",
     "dhiraj_decoder": "engine_dhiraj_decoder",
     "sterlight": "engine_sterlight",
+    "gx_shield": "engine_gx_shield",
     "rdx": "engine_rdx",
     "server": "engine_server",
 }
@@ -477,7 +479,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0, "gx_shield": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -590,7 +592,8 @@ def welcome_text(first_name):
         f"{_pe('engine_html_codegen')} <b>CodeGen</b>  {_pe('engine_s_eto')} <b>s-eto</b>  {_pe('engine_eval_atob')} <b>Eval/atob</b>\n"
         f"{_pe('engine_eng_sayed')} <b>ENG SAYED</b>  {_pe('engine_cyberbothub')} <b>CyberBotHub</b>\n"
         f"{_pe('engine_dhiraj_decoder')} <b>Dhiraj_Decoder Engine</b> ╌ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        f"{_pe('engine_sterlight')} <b>STERLIGHT Engine</b> ╌ auto-detect\n\n"
+        f"{_pe('engine_sterlight')} <b>STERLIGHT Engine</b> ╌ auto-detect\n"
+        f"{_pe('engine_gx_shield')} <b>GX SHIELD Engine</b> ╌ auto-detect\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -2189,6 +2192,35 @@ async def decode_sterlight(in_path: str, out_path: str) -> str:
         raise ValueError("STERLIGHT Engine output still obfuscated")
     return _require_html(decoded, "STERLIGHT Engine")
 
+def detect_gx_shield(html: str) -> bool:
+    """GX SHIELD Engine (engine 23): GX SHIELD OFFICIAL header +
+    gxStage skeleton + _k/_p consts with long CJK payload and the
+    charCodeAt-0x4E00 inversion shape. Header alone is not enough
+    (it can be quoted in a readable page). Static decode only."""
+    head = html[:6000]
+    if "GX SHIELD OFFICIAL" not in head:
+        return False
+    if 'id="gxStage"' not in html and "id='gxStage'" not in html:
+        return False
+    if not re.search(r'const\s+_k\s*=\s*"[^"]+"\s*;', html):
+        return False
+    m = re.search(r'const\s+_p\s*=\s*"([^"]{1000,})"\s*;', html)
+    if not m:
+        return False
+    payload = m.group(1)
+    cjk = sum(1 for ch in payload[:2000] if 0x4E00 <= ord(ch) <= 0x9FFF)
+    if cjk < 1500:
+        return False
+    return bool(re.search(r"charCodeAt\(i\)\s*-\s*0x4E00", html, re.I))
+
+async def decode_gx_shield(in_path: str, out_path: str) -> str:
+    report = out_path + ".gx-report.json"
+    decoded = await _run_node_decoder(
+        "GX_SHIELD_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("GX SHIELD Engine output still obfuscated")
+    return _require_html(decoded, "GX SHIELD Engine")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -2285,7 +2317,8 @@ async def _decode_start(update, context):
         "◈  Byte XOR  ·  gz JSON  ·  BD AKASH  ·  s-eto  ·  +𝟑\n"
         "◈  ENG SAYED  ·  CyberBotHub HVM6\n"
         "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        "✦  STERLIGHT Engine"
+        "✦  STERLIGHT Engine\n"
+        "♛  GX SHIELD Engine"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -2373,6 +2406,10 @@ _ENGINE_UI = {
                   ["Detect STERLIGHT signature", "Open hex payload layers",
                    "Reverse keystream + scatter", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  STERLIGHT Engine"),
+    "gx_shield": ("♛  𝗚𝗫  𝗦𝗛𝗜𝗘𝗟𝗗  𝗘𝗡𝗚𝗜𝗡𝗘", "♛",
+                  ["Detect GX SHIELD signature", "Open CJK payload layer",
+                   "Reverse keystream + Base64", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  GX SHIELD Engine"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -2915,7 +2952,7 @@ async def _do_link_decode(update, context, url):
 #     falsely claim "no encryption" for those.
 # ══════════════════════════════════════════════════════
 def _any_engine_detects(raw):
-    detectors = [detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
+    detectors = [detect_gx_shield, detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
                  detect_cyberbothub,
                  detect_phpkobo,
                  detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
@@ -2930,7 +2967,7 @@ def _any_engine_detects(raw):
     return False
 
 _PROTECTOR_MARKERS = re.compile(
-    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|"
+    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|gx shield official|gxStage|"
     r"encrypt(?:ed|ion)?\s+(?:by|with)|__mahde|octet-stream|"
     r"@\w*(?:encrypt|obfuscat|protector)\w*|slowAES|toNumbers\s*\(",
     re.I)
@@ -3099,7 +3136,10 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             # Specific markers first; failure falls through to the
             # existing chain below (decoded stays None).
             _sandbox_engine = None
-            if detect_sterlight(raw):
+            if detect_gx_shield(raw):
+                _sandbox_engine = ("gx_shield", decode_gx_shield,
+                                   "GX SHIELD Engine")
+            elif detect_sterlight(raw):
                 _sandbox_engine = ("sterlight", decode_sterlight,
                                    "STERLIGHT Engine")
             elif detect_dhiraj_decoder(raw):
@@ -3388,7 +3428,8 @@ async def _dev_info(update, context):
         f"{_pe('engine_eng_sayed')}  ENG SAYED    ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         f"{_pe('engine_cyberbothub')}  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         f"{_pe('engine_dhiraj_decoder')}  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
-        f"{_pe('engine_sterlight')}  STERLIGHT Engine  ╌  engine\n\n"
+        f"{_pe('engine_sterlight')}  STERLIGHT Engine  ╌  engine\n"
+        f"{_pe('engine_gx_shield')}  GX SHIELD Engine  ╌  engine\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -3429,7 +3470,8 @@ async def _bot_status(update, context):
         f"◈  𝟏𝟗  ENG SAYED  ╌  <b>{_digits(db['stats'].get('eng_sayed',0))}</b>\n"
         f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
         f"◈  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
-        f"◈  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n\n"
+        f"◈  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n"
+        f"◈  𝟐𝟑  GX SHIELD Engine ╌  <b>{_digits(db['stats'].get('gx_shield',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"

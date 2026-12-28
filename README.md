@@ -5,13 +5,15 @@
 ENG SAYED decoder (`ENG_SAYED_DECODER.js`), CyberBotHub HVM6 decoder (`CYBERBOTHUB_DECODER.js`),
 premium Dhiraj_Decoder Engine decoder (`DHIRAJ_DECODER.js`),
 STERLIGHT Engine decoder (`STERLIGHT_DECODER.js`),
+GX SHIELD Engine decoder (`GX_SHIELD_DECODER.js`),
 আর সহজ install/control script।
 
-## 22টা decoder engine
+## 23টা decoder engine
 
-মোট 22টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
-**STERLIGHT Engine** (engine 22) — STERLIGHT protection-এর hex payload
+মোট 23টা engine auto-detect করে decode করে। সবশেষে যোগ হয়েছে
+**GX SHIELD Engine** (engine 23) — GX SHIELD protection-এর CJK payload
 layer খুলে full clean HTML বের করে, সেকেন্ডের মধ্যে decode হয়।
+তার আগে যোগ হয়েছিল **STERLIGHT Engine** (engine 22)।
 তার আগে যোগ হয়েছিল premium **Dhiraj_Decoder Engine** (engine 21) —
 layer by layer decode করে HTML/CSS/body-র সাথে ভেতরের JavaScript
 layer-ও full clean করে, decode-এর সময় premium GIF animation আর
@@ -63,7 +65,7 @@ Admin panel-এর **Broadcast Center** থেকে এখন **Text, Photo, Vi
 ## যা যা লাগবে (installer নিজে বসিয়ে নেবে)
 
 - Python 3.10 বা তার উপরে
-- Node.js (RDX, ENG SAYED, CyberBotHub, Dhiraj_Decoder Engine আর STERLIGHT Engine sandbox decoder-এর জন্য)
+- Node.js (RDX, ENG SAYED, CyberBotHub, Dhiraj_Decoder Engine, STERLIGHT Engine আর GX SHIELD Engine decoder-এর জন্য)
 - Chromium (screenshot-এর জন্য, Playwright দিয়ে নিজে download হবে)
 - Bot Token (BotFather থেকে) আর তোমার Telegram numeric Owner ID
 
