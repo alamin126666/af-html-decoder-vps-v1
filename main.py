@@ -2122,6 +2122,16 @@ async def decode_eng_sayed(in_path: str, out_path: str) -> str:
                 "ENG_SAYED_DECODER.js", norm_path, out_path, 45, (report,))
     if not decoded or _is_eng_disclaimer(decoded):
         raise ValueError("ENG SAYED decode failed (tamper/disclaimer page)")
+    # Full-clean pass: strip protector header comment, peel inner
+    # javascript-obfuscator layers (string array, wrapper objects,
+    # control-flow flattening), beautify HTML/CSS/JS. Fallback: raw decode.
+    try:
+        cleaned = await _run_node_decoder(
+            "ENG_CLEAN.js", out_path, out_path, 90)
+        if cleaned and len(cleaned) > 1000 and not _is_eng_disclaimer(cleaned):
+            decoded = cleaned
+    except Exception:
+        pass
     return _require_html(decoded, "ENG SAYED")
 
 async def decode_cyberbothub(in_path: str, out_path: str) -> str:
