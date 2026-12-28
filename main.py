@@ -111,6 +111,7 @@ _PE = {
     "engine_dhiraj_decoder": ("5026262757490558345", "👑"),  # pink-gem premium crown
     "engine_sterlight": ("5026422830921679790", "⭐"),  # cute kawaii star
     "engine_gx_shield": ("5393377058506189500", "👑"),  # gold VIP crown (GX boss)
+    "engine_hhp_decoder": ("5784993237412351403", "🛡"),  # animated shield check (HHP)
     "engine_rdx": ("5312241539987020022", "🔥"),  # fire flame
     "engine_server": ("5026126589847406837", "🌐"),  # crystal globe
 }
@@ -136,6 +137,7 @@ _ENGINE_PE = {
     "dhiraj_decoder": "engine_dhiraj_decoder",
     "sterlight": "engine_sterlight",
     "gx_shield": "engine_gx_shield",
+    "hhp_decoder": "engine_hhp_decoder",
     "rdx": "engine_rdx",
     "server": "engine_server",
 }
@@ -479,7 +481,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0, "gx_shield": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0, "gx_shield": 0, "hhp_decoder": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -593,7 +595,8 @@ def welcome_text(first_name):
         f"{_pe('engine_eng_sayed')} <b>ENG SAYED</b>  {_pe('engine_cyberbothub')} <b>CyberBotHub</b>\n"
         f"{_pe('engine_dhiraj_decoder')} <b>Dhiraj_Decoder Engine</b> ╌ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         f"{_pe('engine_sterlight')} <b>STERLIGHT Engine</b> ╌ auto-detect\n"
-        f"{_pe('engine_gx_shield')} <b>GX SHIELD Engine</b> ╌ auto-detect\n\n"
+        f"{_pe('engine_gx_shield')} <b>GX SHIELD Engine</b> ╌ auto-detect\n"
+        f"{_pe('engine_hhp_decoder')} <b>HHP DECODER</b> ╌ auto-detect\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -2221,6 +2224,29 @@ async def decode_gx_shield(in_path: str, out_path: str) -> str:
         raise ValueError("GX SHIELD Engine output still obfuscated")
     return _require_html(decoded, "GX SHIELD Engine")
 
+def detect_hhp_decoder(html: str) -> bool:
+    """HHP DECODER (engine 24): @HHP_VIP / Master Web Toolkit credit
+    header + __M6_P_HASH__ marker + long symbol-block payload shape.
+    Header alone is not enough (it can be quoted in a readable page).
+    Static decode only, sample code never executed."""
+    head = html[:6000]
+    if "@HHP_VIP" not in head or "Master Web Toolkit" not in head:
+        return False
+    if "__M6_P_HASH__" not in html:
+        return False
+    if not re.search(r"PROTECTED - DO NOT MODIFY THIS HEADER", head):
+        return False
+    # 24-block symbol payload: many long quoted strings in one script
+    return len(re.findall(r'"[^"\n]{5000,}"', html)) >= 10
+
+async def decode_hhp_decoder(in_path: str, out_path: str) -> str:
+    report = out_path + ".hhp-report.json"
+    decoded = await _run_node_decoder(
+        "HHP_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("HHP DECODER output still obfuscated")
+    return _require_html(decoded, "HHP DECODER")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -2318,7 +2344,8 @@ async def _decode_start(update, context):
         "◈  ENG SAYED  ·  CyberBotHub HVM6\n"
         "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         "✦  STERLIGHT Engine\n"
-        "♛  GX SHIELD Engine"
+        "♛  GX SHIELD Engine\n"
+        "⬢  HHP DECODER"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -2410,6 +2437,10 @@ _ENGINE_UI = {
                   ["Detect GX SHIELD signature", "Open CJK payload layer",
                    "Reverse keystream + Base64", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  GX SHIELD Engine"),
+    "hhp_decoder": ("⬢  𝗛𝗛𝗣  𝗗𝗘𝗖𝗢𝗗𝗘𝗥", "⬢",
+                  ["Detect HHP signature", "Open symbol-block payload",
+                   "Reverse S-box vault layers", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HHP DECODER"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -2952,7 +2983,7 @@ async def _do_link_decode(update, context, url):
 #     falsely claim "no encryption" for those.
 # ══════════════════════════════════════════════════════
 def _any_engine_detects(raw):
-    detectors = [detect_gx_shield, detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
+    detectors = [detect_hhp_decoder, detect_gx_shield, detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
                  detect_cyberbothub,
                  detect_phpkobo,
                  detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
@@ -2967,7 +2998,7 @@ def _any_engine_detects(raw):
     return False
 
 _PROTECTOR_MARKERS = re.compile(
-    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|gx shield official|gxStage|"
+    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|gx shield official|gxStage|@hhp_vip|master web toolkit|__m6_p_hash__|"
     r"encrypt(?:ed|ion)?\s+(?:by|with)|__mahde|octet-stream|"
     r"@\w*(?:encrypt|obfuscat|protector)\w*|slowAES|toNumbers\s*\(",
     re.I)
@@ -3136,7 +3167,10 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             # Specific markers first; failure falls through to the
             # existing chain below (decoded stays None).
             _sandbox_engine = None
-            if detect_gx_shield(raw):
+            if detect_hhp_decoder(raw):
+                _sandbox_engine = ("hhp_decoder", decode_hhp_decoder,
+                                   "HHP DECODER")
+            elif detect_gx_shield(raw):
                 _sandbox_engine = ("gx_shield", decode_gx_shield,
                                    "GX SHIELD Engine")
             elif detect_sterlight(raw):
@@ -3429,7 +3463,8 @@ async def _dev_info(update, context):
         f"{_pe('engine_cyberbothub')}  CyberBotHub  ╌  𝚎𝚗𝚐𝚒𝚗𝚎\n"
         f"{_pe('engine_dhiraj_decoder')}  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         f"{_pe('engine_sterlight')}  STERLIGHT Engine  ╌  engine\n"
-        f"{_pe('engine_gx_shield')}  GX SHIELD Engine  ╌  engine\n\n"
+        f"{_pe('engine_gx_shield')}  GX SHIELD Engine  ╌  engine\n"
+        f"{_pe('engine_hhp_decoder')}  HHP DECODER  ╌  engine\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -3471,7 +3506,8 @@ async def _bot_status(update, context):
         f"◈  𝟐𝟎  CyberBotHub ╌  <b>{_digits(db['stats'].get('cyberbothub',0))}</b>\n"
         f"◈  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
         f"◈  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n"
-        f"◈  𝟐𝟑  GX SHIELD Engine ╌  <b>{_digits(db['stats'].get('gx_shield',0))}</b>\n\n"
+        f"◈  𝟐𝟑  GX SHIELD Engine ╌  <b>{_digits(db['stats'].get('gx_shield',0))}</b>\n"
+        f"◈  𝟐𝟒  HHP DECODER ╌  <b>{_digits(db['stats'].get('hhp_decoder',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"
