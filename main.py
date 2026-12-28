@@ -112,6 +112,10 @@ _PE = {
     "engine_sterlight": ("5026422830921679790", "⭐"),  # cute kawaii star
     "engine_gx_shield": ("5393377058506189500", "👑"),  # gold VIP crown (GX boss)
     "engine_hhp_decoder": ("5784993237412351403", "🛡"),  # animated shield check (HHP)
+    "engine_obfusecure": ("5156877291397055163", "👑"),  # gold hexagon crown sparkles (veil armor)
+    "engine_codegen_plus": ("4999015678238262018", "✨"),  # sparkles stars shine
+    "engine_seo_checker": ("5373232210189002535", "✅"),  # green checkmark
+    "engine_zhh": ("5064709487953183440", "🌟"),  # gold star
     "engine_rdx": ("5312241539987020022", "🔥"),  # fire flame
     "engine_server": ("5026126589847406837", "🌐"),  # crystal globe
 }
@@ -138,6 +142,10 @@ _ENGINE_PE = {
     "sterlight": "engine_sterlight",
     "gx_shield": "engine_gx_shield",
     "hhp_decoder": "engine_hhp_decoder",
+    "obfusecure": "engine_obfusecure",
+    "codegen_plus": "engine_codegen_plus",
+    "seo_checker": "engine_seo_checker",
+    "zhh": "engine_zhh",
     "rdx": "engine_rdx",
     "server": "engine_server",
 }
@@ -481,7 +489,7 @@ def run_flask(): flask_app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8
 def _default_db():
     return {"users": {}, "admins": [], "channels": [],
             "settings": {"bot_active": True}, "banner_file_ids": {},
-            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0, "gx_shield": 0, "hhp_decoder": 0}}
+            "stats": {"total_decodes": 0, "phpkobo": 0, "custom": 0, "samrat_mc": 0, "base_777": 0, "tms_cyber": 0, "rdx": 0, "server": 0, "gz_json": 0, "bj_devs": 0, "tdx": 0, "habib_v2": 0, "shadow_vm": 0, "byte_xor": 0, "xor_b64": 0, "bd_akash": 0, "html_codegen": 0, "s_eto": 0, "eval_atob": 0, "eng_sayed": 0, "cyberbothub": 0, "dhiraj_decoder": 0, "sterlight": 0, "gx_shield": 0, "hhp_decoder": 0, "obfusecure": 0, "codegen_plus": 0, "seo_checker": 0, "zhh": 0}}
 
 def _restore_db_once():
     # One-time restore from database.pkl.b64 (pushed via GitHub, binary-safe).
@@ -596,7 +604,11 @@ def welcome_text(first_name):
         f"{_pe('engine_dhiraj_decoder')} <b>Dhiraj_Decoder Engine</b> ╌ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         f"{_pe('engine_sterlight')} <b>STERLIGHT Engine</b> ╌ auto-detect\n"
         f"{_pe('engine_gx_shield')} <b>GX SHIELD Engine</b> ╌ auto-detect\n"
-        f"{_pe('engine_hhp_decoder')} <b>HHP DECODER</b> ╌ auto-detect\n\n"
+        f"{_pe('engine_hhp_decoder')} <b>HHP DECODER</b> ╌ auto-detect\n"
+        f"{_pe('engine_obfusecure')} <b>OBFUSECURE Engine</b> ╌ auto-detect\n"
+        f"{_pe('engine_codegen_plus')} <b>CodeGen+ Engine</b> ╌ auto-detect\n"
+        f"{_pe('engine_seo_checker')} <b>SEO CHECKER Engine</b> ╌ auto-detect\n"
+        f"{_pe('engine_zhh')} <b>ZHH Engine</b> ╌ auto-detect\n\n"
         f"{RULE}\n"
         "➤  𝚄𝚜𝚎 𝚝𝚑𝚎 𝚖𝚎𝚗𝚞 𝚋𝚎𝚕𝚘𝚠 𝚝𝚘 𝚜𝚝𝚊𝚛𝚝"
     )
@@ -2247,6 +2259,123 @@ async def decode_hhp_decoder(in_path: str, out_path: str) -> str:
         raise ValueError("HHP DECODER output still obfuscated")
     return _require_html(decoded, "HHP DECODER")
 
+class _PasswordRequired(Exception):
+    """Protector file needs a password (ZHH password mode)."""
+
+def detect_zhh(html: str) -> bool:
+    """ZHH Engine (engine 28): ZHH generator meta / encrypted-by-ZHH
+    comment + var P long hex payload + USE_PWD/FIXED_KEY loader.
+    Marker alone (quoted) must not route. Static decode only."""
+    head = html[:6000]
+    if "ZHH HTML Encrypter" not in head and "encrypted by ZHH" not in head:
+        return False
+    if not re.search(r'var\s+P\s*=\s*"[0-9a-fA-F]{1000,}"', html):
+        return False
+    return "USE_PWD" in html and "FIXED_KEY" in html
+
+async def decode_zhh(in_path: str, out_path: str) -> str:
+    report = out_path + ".zhh-report.json"
+    try:
+        decoded = await _run_node_decoder(
+            "ZHH_DECODER.js", in_path, out_path, 60, (report,))
+    except RuntimeError as e:
+        if "password" in str(e).lower():
+            raise _PasswordRequired("ZHH password mode")
+        raise
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("ZHH Engine output still obfuscated")
+    return _require_html(decoded, "ZHH Engine")
+
+def detect_codegen_plus(html: str) -> bool:
+    """CodeGen+ Engine (engine 26): html-code-generator.com marker
+    comment + document.write(unescape|decodeURIComponent('...'))
+    wrapper with long payload (Normal/Full/UTF-8 modes). Marker
+    alone (quoted) must not route. Static decode only."""
+    if "code by https://www.html-code-generator.com" not in html[:2000]:
+        return False
+    return bool(re.search(
+        r"document\.write\(\s*(?:unescape|decodeURIComponent)\s*\(\s*['\"][^'\"]{500,}",
+        html))
+
+async def decode_codegen_plus(in_path: str, out_path: str) -> str:
+    report = out_path + ".codegen-plus-report.json"
+    decoded = await _run_node_decoder(
+        "HTML_CODE_GENERATOR_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("CodeGen+ Engine output still obfuscated")
+    return _require_html(decoded, "CodeGen+ Engine")
+
+def detect_seo_checker(html: str) -> bool:
+    """SEO CHECKER Engine (engine 27): seowebchecker.com HTML
+    Obfuscator, 6 modes. Strict shapes only, checked before the
+    generic Obfusecure shapes it resembles:
+    - Base64 wrapper starting the file: <script>document.write(
+      decodeURIComponent(escape(atob("..."))))
+    - Multi-Layer IIFE: (function(){var _=atob("...")
+    - Hex/Decimal entity whole page (encoded tags &#x3c; / &#60;)
+    - Unicode escape: document.write("\u003c...")
+    - Rename/Minify: class="_N" renamed classes that mismatch the
+      CSS class selectors still present in the page.
+    Static decode only."""
+    head = html[:2000].lstrip("\ufeff \t\r\n")
+    if re.match(r'<script>document\.write\(decodeURIComponent\(escape\(atob\("[A-Za-z0-9+/=]{200,}', head):
+        return True
+    if re.match(r'<script>\(function\(\)\{var _=atob\("[A-Za-z0-9+/=]{200,}', head):
+        return True
+    if re.match(r'<script>document\.write\("(?:\\u[0-9a-fA-F]{4}){50,}', head):
+        return True
+    if head.startswith("&#x3c;") and len(re.findall(r"&#x[0-9a-fA-F]+;", html)) >= 100:
+        return True
+    if head.startswith("&#60;") and html.count("&#60;") >= 10:
+        return True
+    renamed = set(re.findall(r'class="(_\d+)"', html))
+    if len(renamed) >= 2:
+        css_classes = set(re.findall(r"\.([A-Za-z][\w-]*)\s*\{", html))
+        if css_classes and not (renamed & css_classes):
+            return True
+    return False
+
+async def decode_seo_checker(in_path: str, out_path: str) -> str:
+    report = out_path + ".seo-checker-report.json"
+    decoded = await _run_node_decoder(
+        "SEOWEBCHECKER_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("SEO CHECKER Engine output still obfuscated")
+    return _require_html(decoded, "SEO CHECKER Engine")
+
+def detect_obfusecure(html: str) -> bool:
+    """OBFUSECURE Engine (engine 25): Codeveil/Obfusecure HTML
+    Obfuscator, 3 modes. Generic wrapper shapes, so this runs LAST
+    among the new engines (after SEO CHECKER):
+    - Entity HexEncoding: real <html> page, text/attribute chars as
+      hex entities (tags themselves NOT encoded, no &#x3c;)
+    - JS Wrapper Normal: doctype+meta prefix then
+      document.write(decodeURIComponent(escape(atob("..."))))
+    - JS Wrapper Heavy: Function("...") numeric code-point array
+      restored with String.fromCodePoint(x-KEY) + document.write.
+    Static decode only."""
+    head = html[:2000].lstrip("\ufeff \t\r\n")
+    if re.match(r'<!DOCTYPE html><meta charset="UTF-8">\s*<script>document\.write\(decodeURIComponent\(escape\(atob\("[A-Za-z0-9+/=]{500,}', head, re.I):
+        return True
+    if "fromCodePoint" in html and "document.write" in html \
+            and re.search(r'Function\("', html) \
+            and re.search(r"\[\d{2,3}(?:,\d{2,6}){500,}\]", html):
+        return True
+    if "<html" in html[:2000].lower() and "&#x3c;" not in html.lower():
+        body = re.sub(r"<(script|style)\b[^>]*>[\s\S]*?</\1>", "", html, flags=re.I)
+        entities = len(re.findall(r"&#x[0-9a-fA-F]+;", body))
+        if entities >= 50 and entities * 6 > len(html) * 0.01:
+            return True
+    return False
+
+async def decode_obfusecure(in_path: str, out_path: str) -> str:
+    report = out_path + ".obfusecure-report.json"
+    decoded = await _run_node_decoder(
+        "OBFUSECURE_DECODER.js", in_path, out_path, 60, (report,))
+    if len(re.findall(r"\b_0x[0-9a-fA-F]{3,}\b", decoded)) >= 20:
+        raise ValueError("OBFUSECURE Engine output still obfuscated")
+    return _require_html(decoded, "OBFUSECURE Engine")
+
 # ══════════════════════════════════════════════════════
 #   RDX DECODER v7.1 ENGINE  (Node.js subprocess)
 # ══════════════════════════════════════════════════════
@@ -2345,7 +2474,9 @@ async def _decode_start(update, context):
         "♛  Dhiraj_Decoder Engine  ·  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         "✦  STERLIGHT Engine\n"
         "♛  GX SHIELD Engine\n"
-        "⬢  HHP DECODER"
+        "⬢  HHP DECODER\n"
+        "⬢  OBFUSECURE Engine  ·  CodeGen+ Engine\n"
+        "⬢  SEO CHECKER Engine  ·  ZHH Engine"
     )
 
 # ── Per-engine progress messages ─────────────────────────────────────
@@ -2441,6 +2572,22 @@ _ENGINE_UI = {
                   ["Detect HHP signature", "Open symbol-block payload",
                    "Reverse S-box vault layers", "Save decoded file"],
                   "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  HHP DECODER"),
+    "obfusecure": ("⬢  𝗢𝗕𝗙𝗨𝗦𝗘𝗖𝗨𝗥𝗘  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
+                  ["Detect Obfusecure mode", "Open wrapper layer",
+                   "Reverse entity/Base64/shift", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  OBFUSECURE Engine"),
+    "codegen_plus": ("⬢  𝗖𝗢𝗗𝗘𝗚𝗘𝗡+  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
+                  ["Detect CodeGen+ wrapper", "Open unescape payload",
+                   "Reverse Normal/Full/UTF-8", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  CodeGen+ Engine"),
+    "seo_checker": ("⬢  𝗦𝗘𝗢  𝗖𝗛𝗘𝗖𝗞𝗘𝗥  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
+                  ["Detect SEO Checker mode", "Peel wrapper layers",
+                   "Restore renamed classes", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  SEO CHECKER Engine"),
+    "zhh":       ("⬢  𝗭𝗛𝗛  𝗘𝗡𝗚𝗜𝗡𝗘", "⬢",
+                  ["Detect ZHH signature", "Open hex payload",
+                   "Reverse Base64 + shift", "Save decoded file"],
+                  "◈  𝗠𝗲𝘁𝗵𝗼𝗱  ╌  ZHH Engine"),
     "rdx":       ("𝗥𝗗𝗫  𝗩𝟳.𝟭  𝗘𝗡𝗚𝗜𝗡𝗘", "⟁",
                   ["Detect RDX layers", "Run RDX decoder",
                    "Unwrap eval layers", "Save decoded file"],
@@ -2983,7 +3130,8 @@ async def _do_link_decode(update, context, url):
 #     falsely claim "no encryption" for those.
 # ══════════════════════════════════════════════════════
 def _any_engine_detects(raw):
-    detectors = [detect_hhp_decoder, detect_gx_shield, detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
+    detectors = [detect_zhh, detect_codegen_plus, detect_hhp_decoder, detect_gx_shield, detect_sterlight, detect_dhiraj_decoder, detect_eng_sayed,
+                 detect_seo_checker, detect_obfusecure,
                  detect_cyberbothub,
                  detect_phpkobo,
                  detect_tms_cyber, detect_custom_cipher, detect_samrat_mc,
@@ -2998,7 +3146,7 @@ def _any_engine_detects(raw):
     return False
 
 _PROTECTOR_MARKERS = re.compile(
-    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|gx shield official|gxStage|@hhp_vip|master web toolkit|__m6_p_hash__|"
+    r"credit[_ ]?guard|eng-protected|protected\s+by|html\s*obfuscat|gx shield official|gxStage|@hhp_vip|master web toolkit|__m6_p_hash__|zhh html encrypter|encrypted by zhh|html-code-generator\.com|obfusecure|seowebchecker|"
     r"encrypt(?:ed|ion)?\s+(?:by|with)|__mahde|octet-stream|"
     r"@\w*(?:encrypt|obfuscat|protector)\w*|slowAES|toNumbers\s*\(",
     re.I)
@@ -3167,7 +3315,13 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             # Specific markers first; failure falls through to the
             # existing chain below (decoded stays None).
             _sandbox_engine = None
-            if detect_hhp_decoder(raw):
+            if detect_zhh(raw):
+                _sandbox_engine = ("zhh", decode_zhh,
+                                   "ZHH Engine")
+            elif detect_codegen_plus(raw):
+                _sandbox_engine = ("codegen_plus", decode_codegen_plus,
+                                   "CodeGen+ Engine")
+            elif detect_hhp_decoder(raw):
                 _sandbox_engine = ("hhp_decoder", decode_hhp_decoder,
                                    "HHP DECODER")
             elif detect_gx_shield(raw):
@@ -3185,6 +3339,12 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
             elif detect_cyberbothub(raw):
                 _sandbox_engine = ("cyberbothub", decode_cyberbothub,
                                    "CyberBotHub HVM6 Engine")
+            elif detect_seo_checker(raw):
+                _sandbox_engine = ("seo_checker", decode_seo_checker,
+                                   "SEO CHECKER Engine")
+            elif detect_obfusecure(raw):
+                _sandbox_engine = ("obfusecure", decode_obfusecure,
+                                   "OBFUSECURE Engine")
             if _sandbox_engine:
                 _sb_key, _sb_decode, _sb_method = _sandbox_engine
                 _sb_task = asyncio.create_task(_sb_decode(in_path, out_path))
@@ -3219,6 +3379,15 @@ async def _do_decode(update, context, doc, fname, raw_text=None, from_link=False
                         f.write(decoded)
                     db["stats"][_sb_key] = db["stats"].get(_sb_key, 0) + 1
                     await _play_engine(msg, _sb_key, [3])
+                except _PasswordRequired:
+                    try: await msg.delete()
+                    except Exception: pass
+                    await _reply_html(update.message,
+                        f"{_title('𝗣𝗔𝗦𝗦𝗪𝗢𝗥𝗗  𝗥𝗘𝗤𝗨𝗜𝗥𝗘𝗗', '⛨')}\n\n"
+                        "⛨  𝚃𝚑𝚒𝚜 𝚏𝚒𝚕𝚎 𝚒𝚜 𝚙𝚊𝚜𝚜𝚠𝚘𝚛𝚍 𝚙𝚛𝚘𝚝𝚎𝚌𝚝𝚎𝚍\n"
+                        "➤  (ZHH password mode). 𝙸𝚝 𝚌𝚊𝚗 𝚘𝚗𝚕𝚢 𝚋𝚎\n"
+                        "➤  𝚍𝚎𝚌𝚘𝚍𝚎𝚍 𝚠𝚒𝚝𝚑 𝚝𝚑𝚎 𝚌𝚘𝚛𝚛𝚎𝚌𝚝 𝚙𝚊𝚜𝚜𝚠𝚘𝚛𝚍.")
+                    return
                 except Exception as sb_e:
                     logger.warning(
                         f"{_sb_method} failed ({sb_e}), trying next engine")
@@ -3464,7 +3633,11 @@ async def _dev_info(update, context):
         f"{_pe('engine_dhiraj_decoder')}  Dhiraj_Decoder Engine  ╌  𝗣𝗥𝗘𝗠𝗜𝗨𝗠\n"
         f"{_pe('engine_sterlight')}  STERLIGHT Engine  ╌  engine\n"
         f"{_pe('engine_gx_shield')}  GX SHIELD Engine  ╌  engine\n"
-        f"{_pe('engine_hhp_decoder')}  HHP DECODER  ╌  engine\n\n"
+        f"{_pe('engine_hhp_decoder')}  HHP DECODER  ╌  engine\n"
+        f"{_pe('engine_obfusecure')}  OBFUSECURE Engine  ╌  engine\n"
+        f"{_pe('engine_codegen_plus')}  CodeGen+ Engine  ╌  engine\n"
+        f"{_pe('engine_seo_checker')}  SEO CHECKER Engine  ╌  engine\n"
+        f"{_pe('engine_zhh')}  ZHH Engine  ╌  engine\n\n"
         f"{RULE}\n"
         "✦  𝒯𝒽𝒶𝓃𝓀𝓈 𝒻𝑜𝓇 𝓋𝒾𝓈𝒾𝓉𝒾𝓃𝑔."
     )
@@ -3507,7 +3680,11 @@ async def _bot_status(update, context):
         f"◈  𝟐𝟏  Dhiraj_Decoder Engine ╌  <b>{_digits(db['stats'].get('dhiraj_decoder',0))}</b>\n"
         f"◈  𝟐𝟐  STERLIGHT Engine ╌  <b>{_digits(db['stats'].get('sterlight',0))}</b>\n"
         f"◈  𝟐𝟑  GX SHIELD Engine ╌  <b>{_digits(db['stats'].get('gx_shield',0))}</b>\n"
-        f"◈  𝟐𝟒  HHP DECODER ╌  <b>{_digits(db['stats'].get('hhp_decoder',0))}</b>\n\n"
+        f"◈  𝟐𝟒  HHP DECODER ╌  <b>{_digits(db['stats'].get('hhp_decoder',0))}</b>\n"
+        f"◈  𝟐𝟓  OBFUSECURE Engine ╌  <b>{_digits(db['stats'].get('obfusecure',0))}</b>\n"
+        f"◈  𝟐𝟔  CodeGen+ Engine ╌  <b>{_digits(db['stats'].get('codegen_plus',0))}</b>\n"
+        f"◈  𝟐𝟕  SEO CHECKER Engine ╌  <b>{_digits(db['stats'].get('seo_checker',0))}</b>\n"
+        f"◈  𝟐𝟖  ZHH Engine ╌  <b>{_digits(db['stats'].get('zhh',0))}</b>\n\n"
         f"{RULE}\n"
         f"⬢  𝗣𝘂𝗯𝗹𝗶𝗰 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀   ╌  <b>{_digits(pub)}</b>\n"
         f"⛨  𝗣𝗿𝗶𝘃𝗮𝘁𝗲 𝗖𝗵𝗮𝗻𝗻𝗲𝗹𝘀  ╌  <b>{_digits(priv)}</b>\n\n"
