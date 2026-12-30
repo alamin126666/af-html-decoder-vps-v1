@@ -453,6 +453,8 @@ async def safe_edit(msg, text, wait_on_429=True, **kwargs):
     This wrapper sleeps for the server-mandated delay (plus a 0.5 s
     safety margin) and tries up to 3 times before giving up quietly.
     """
+    if msg is None:
+        return
     if kwargs.get("parse_mode") == ParseMode.HTML:
         text = _premiumize(text)
     for attempt in range(3):
@@ -530,6 +532,8 @@ def is_banned(uid): return db["users"].get(uid, {}).get("banned", False)
 def bot_active(): return db["settings"].get("bot_active", True)
 
 def register_user(user):
+    if user is None:
+        return
     if user.id not in db["users"]:
         db["users"][user.id] = {"username": user.username or "", "name": user.full_name or "",
                                 "joined": datetime.now().isoformat(), "banned": False, "private_acked": []}
@@ -3759,8 +3763,23 @@ async def _show_admin_panel(update, context):
 # ══════════════════════════════════════════════════════
 #   COMMAND HANDLERS
 # ══════════════════════════════════════════════════════
+def _message_user(update):
+    """(message, user) for a real message update, else None.
+
+    Edited messages, channel posts and other update kinds can match
+    the message filters while update.message is None (live crash
+    2026-12-30 in handle_text); those are ignored, never crashed on.
+    """
+    message = getattr(update, "message", None)
+    user = getattr(update, "effective_user", None)
+    if message is None or user is None:
+        return None
+    return message, user
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
+    found = _message_user(update)
+    if not found: return
+    _, user = found
     register_user(user)
     if not bot_active() and not is_admin(user.id):
         await _reply_text(update.message, "○  𝙱𝚘𝚝 𝚒𝚜 𝚘𝚏𝚏𝚕𝚒𝚗𝚎. 𝙿𝚕𝚎𝚊𝚜𝚎 𝚝𝚛𝚢 𝚊𝚐𝚊𝚒𝚗 𝚕𝚊𝚝𝚎𝚛."); return
@@ -3773,14 +3792,20 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_welcome(context.bot, user.id, user.first_name)
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query; await q.answer()
+    q = getattr(update, "callback_query", None)
+    if q is None or not getattr(q, "data", None) \
+            or getattr(q, "from_user", None) is None:
+        return
+    await q.answer()
     if q.data.startswith("admin_"):
         if not is_admin(q.from_user.id):
             await q.answer("✕  𝙰𝚌𝚌𝚎𝚜𝚜 𝙳𝚎𝚗𝚒𝚎𝚍.", show_alert=True); return
         await _admin_cb(update, context, q.data)
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
+    found = _message_user(update)
+    if not found: return
+    _, user = found
     if context.user_data.get("admin_action") == "broadcast_compose" and is_admin(user.id):
         await _reply_html(update.message,
             "⚠  𝙱𝚛𝚘𝚊𝚍𝚌𝚊𝚜𝚝-𝚎 𝚜𝚑𝚞𝚍𝚑𝚞 <b>Text / Photo / Video / Voice</b> 𝚌𝚑𝚘𝚕𝚋𝚎. "
@@ -3799,7 +3824,9 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _do_decode(update, context, doc, fname)
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
+    found = _message_user(update)
+    if not found: return
+    _, user = found
     text = update.message.text or ""
 
     if text == "#000000":
@@ -4038,7 +4065,9 @@ async def _bc_run(update, context):
 
 async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Photo / Video / Voice — only used by Broadcast compose."""
-    user = update.effective_user
+    found = _message_user(update)
+    if not found: return
+    _, user = found
     if context.user_data.get("admin_action") != "broadcast_compose" \
             or not is_admin(user.id):
         return
